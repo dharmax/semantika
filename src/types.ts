@@ -37,6 +37,7 @@ export type FilterFunction = (items: any[]) => Promise<any[]>
  * note that it is possible to specify peerType with empty array as the projection. It can be useful to filter the predicates by the peer type that way!
  */
 export interface IFindPredicatesOptions {
+    exactTypes?: boolean
     /** if specified, only peers with that id will be returned      */
     peerId?: string,
     /** filter by peer type*/

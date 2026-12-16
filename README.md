@@ -271,3 +271,14 @@ import { MongoStore } from '@dharmax/semantika/mongo';
 
 ## ⚖️ License
 MIT © Dharmax
+
+## Descriptor inheritance
+
+Declare entity parents through `child.parents.push(parent)`. For a predicate, include the same child descriptor in each parent's children. Finish defining the graph before constructing the package. Multiple inheritance contributes a common ancestor once. The constructor rejects cycles, unregistered entity parents and conflicting field definitions. Reuse the same validator instance for the same constraint.
+
+- `ontology.entities` and `ontology.predicates` expose `family` (self and descendants), `lineage` (ancestors and self) and `template` (effective fields). Schema export includes ancestors.
+- Type filters include descendants in tag searches, peer loading, traversal and predicate discovery. Use `exactTypes: true` for concrete matches. The final argument to `predicatesBetween` is the exact flag. Tag descent is independent and controlled by `includeDescendants`. Paging requires one physical predicate collection.
+- Declare predicate endpoint constraints in the fifth constructor argument, e.g. `{sourceTypes:['Observation'],targetTypes:['Person','Device']}`. Each list accepts any of its types or descendants. All inherited lists must hold. Payload templates now validate writes, including missing required fields. Supply the complete replacement payload on change.
+- Before upgrading, check for payloads with undeclared fields and types whose explicit names differ from their class names. The default physical collection now follows the descriptor name. For an existing nonshared table set the original collectionName explicitly before opening the package. Distinct entity types require distinct storage collections.
+
+Run `bun test tests/inheritance.spec.ts` for a SQLite example with two diamond hierarchies.

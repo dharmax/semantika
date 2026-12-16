@@ -12,7 +12,7 @@ import {LoggedException} from "./logged-exception.js";
  * @param update - if true, it doesn't populate automatic fields
  */
 export function processTemplate(template: Object, givenFields: Object, superSetAllowed: boolean, strict: boolean, entityType: string, update: boolean = false) {
-    if (superSetAllowed && !strict || !template)
+    if (!template)
         return givenFields;
     const fields: Record<string, any> = {};
     const templateKeys = new Set(Object.keys(template));
@@ -29,6 +29,7 @@ export function processTemplate(template: Object, givenFields: Object, superSetA
             }
             fields[fn] = fv;
         } else {
+            if (superSetAllowed && !strict) { fields[fn] = fv; continue; }
             if (!strict)
                 throw new LoggedException(`Writing a field ${fn} that is not within the template of ${entityType}`);
             else {
@@ -38,11 +39,12 @@ export function processTemplate(template: Object, givenFields: Object, superSetA
     }
     // populate automatic fields / default values
     if (!update) for (let [fn, fv] of Object.entries(template)) {
-        if ((givenFields as any)[fn] != undefined || fv == undefined)
+        if ((Object.prototype.hasOwnProperty.call(givenFields, fn) && (givenFields as any)[fn] !== undefined) || fv == undefined)
             continue;
         if (typeof fv === 'object' && typeof (fv as any).validate === 'function') {
             const {error, value} = (fv as any).validate(undefined);
-            if (!error && value !== undefined) {
+            if (error) throw new LoggedException(`Missing or invalid field '${fn}' in ${entityType}`);
+            if (value !== undefined) {
                 fields[fn] = value;
             }
             continue;

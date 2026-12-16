@@ -32,7 +32,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * @return entity's type name
      */
     typeName() {
-        return this.constructor.name
+        return this["dcr"]?.name ?? this.constructor.name
     }
 
     /**
@@ -71,7 +71,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      */
     async update<T extends AbstractEntity>(fieldsToUpdate: Object, superSetAllowed = false, cutExtraFields = false, rawOperations = {}): Promise<T> {
         const col = await this.getAssociatedCollection()
-        const fields = processTemplate(this.descriptor.template, fieldsToUpdate, superSetAllowed, cutExtraFields, this.typeName(), true)
+        const fields = processTemplate(this.semanticPackage.ontology.entities.template(this.descriptor), fieldsToUpdate, superSetAllowed, cutExtraFields, this.typeName(), true)
         const res = await col.updateDocument(this.id, fields, this._version, rawOperations)
         if (res) {
             Object.assign(this, fields, {_version: this._version + 1})
@@ -97,7 +97,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      */
     async getFields(...fields: string[]): Promise<{ [name: string]: any }> {
         const missingFields = fields.filter(f => !this[f])
-        const gt = this.descriptor.template
+        const gt = this.semanticPackage.ontology.entities.template(this.descriptor)
         if (gt) {
             const templateFieldNames = new Set(Object.keys(gt))
             for (let f of fields) {
@@ -125,7 +125,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * populate all the fields defined in the template
      */
     populateAll<T extends AbstractEntity>(): Promise<T> {
-        return this.populate(...Object.keys(this.descriptor.template))
+        return this.populate(...Object.keys(this.semanticPackage.ontology.entities.template(this.descriptor)))
     }
 
     /**
@@ -135,7 +135,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * @param options optional options :)
      */
     async fullDto<T>(options?: unknown): Promise<T> {
-        const data = await this.getFields(...Object.keys(this.descriptor.template), '_created', '_lastUpdate')
+        const data = await this.getFields(...Object.keys(this.semanticPackage.ontology.entities.template(this.descriptor)), '_created', '_lastUpdate')
         data.id = this.id
         data._entityType = this.typeName()
         return data as T;

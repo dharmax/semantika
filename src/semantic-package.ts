@@ -73,6 +73,7 @@ export class SemanticPackage {
             throw `Requested entity type ${eDcr.name} does not match entity's record of type ${rType}.`;
         // @ts-ignore
         let e = new eDcr.clazz(this, id);
+        Object.defineProperty(e,"dcr",{value:eDcr,configurable:true});
         if (record) {
             Object.assign(e, { id, _version: record._version || 1 }, record);
             if (record._tags && Array.isArray(record._tags)) {
@@ -107,9 +108,10 @@ export class SemanticPackage {
 
     async predicateById(pid: string): Promise<Predicate | null> {
         await this.ready();
-        const pCol: PredicateCollection = await this.collectionManager.predicateCollection(pid);
-        const record = <IPredicateRecord>await pCol.findById(pid, undefined);
-        if (record) return new Predicate(this, record);
+        for (const [col] of await this.predicateGroups()) {
+            const record = await col.findById<IPredicateRecord>(pid);
+            if (record) return new Predicate(this, record);
+        }
         for (let parent of this.parents) {
             let p = await parent.predicateById(pid);
             if (p) return p;
@@ -135,13 +137,16 @@ export class SemanticPackage {
         tags?: (string | Tag)[]
     ): Promise<Predicate> {
         await this.ready();
+        this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName());
+        const template=this.ontology.predicates.template(pDcr);
+        if (template) payload=processTemplate(template,payload ?? {},false,false,pDcr.name);
         const pCol: PredicateCollection = await this.predicateCollection(pDcr);
         const pred: IPredicateRecord = {
             predicateName: pDcr.name,
             sourceId: source.id,
-            sourceType: source.constructor.name,
+            sourceType: source.typeName(),
             targetId: target.id,
-            targetType: target.constructor.name,
+            targetType: target.typeName(),
             payload: payload,
             timestamp: Date.now()
         };
@@ -194,10 +199,10 @@ export class SemanticPackage {
 
     async deleteAllEntityPredicates(entityId: string) {
         await this.ready();
-        const pcol = await this.collectionManager.predicateCollection();
-        return pcol.deleteByQuery({
-            $or: [{ sourceId: entityId }, { targetId: entityId }]
-        });
+        const counts=[];
+        for (const [col] of await this.predicateGroups())
+            counts.push(await col.deleteByQuery({$or: [{ sourceId: entityId }, { targetId: entityId }]}));
+        return counts.length===1 ? counts[0] : counts;
     }
 
     async findPredicates(
@@ -221,6 +226,20 @@ export class SemanticPackage {
         return <Promise<IReadResult>>this.loadPredicates(incoming, predicate, entityId, opts, pagination);
     }
 
+    private async predicateGroups(type?: PredicateDcr, exact=false) {
+        const types=type ? this.ontology.predicates.family(type,exact) : this.ontology.allPredicateDcrs;
+        const byCollection=new Map<string,PredicateDcr[]>();
+        for (const d of types) {
+            const key=d.collectionName || this.name+ID_SEPARATOR+"_Predicates";
+            if (!byCollection.has(key)) byCollection.set(key,[]);
+            byCollection.get(key)!.push(d);
+        }
+        const groups=new Map<PredicateCollection,string[]>();
+        for (const group of byCollection.values())
+            groups.set(await this.predicateCollection(group[0]),group.map(d=>d.name));
+        return groups;
+    }
+
     private async loadPredicates(
         incoming: boolean,
         pred?: string | PredicateDcr,
@@ -230,21 +249,15 @@ export class SemanticPackage {
     ): Promise<Predicate[] | IReadResult | AbstractEntity[]> {
         const self = this;
         const predicateDcr = typeof pred === "string" ? this.ontology.pdcr(pred) : pred;
-        const pCol: PredicateCollection = await this.predicateCollection(predicateDcr);
-
-        const predicateNames = expandPredicate(predicateDcr);
-        let query: any = predicateNames
-            ? {
-                  predicateName: { $in: predicateNames }
-              }
-            : {};
-
+        const groups=await this.predicateGroups(predicateDcr,opts.exactTypes);
+        const query:any={};
         const whichPeer = incoming ? "source" : "target";
         const whichSelf = !incoming ? "source" : "target";
         const selfId = whichSelf + "Id";
         if (entityId) query[selfId] = entityId;
         if (opts.peerType && opts.peerType !== "*")
-            query[whichPeer + "Type"] = typeof opts.peerType === "string" ? opts.peerType : { $in: opts.peerType };
+            query[whichPeer + "Type"] = {$in: [opts.peerType].flat().flatMap(name =>
+                this.ontology.entities.family(this.ontology.edcr(name),opts.exactTypes).map(d=>d.name))};
         if (opts.peerId) query[whichPeer + "Id"] = opts.peerId;
 
         const fieldProjection = ((pagination && pagination.projection) || []).concat(opts.projection || []);
@@ -263,11 +276,16 @@ export class SemanticPackage {
         }
 
         if (pagination) {
-            let rr: IReadResult = await pCol.load(pagination, query);
+            if (!groups.size) return {items:[],total:0,totalFiltered:0};
+            if (groups.size>1) throw Error('Paging needs predicates from a single physical collection');
+            const [[pCol,names]]=groups;
+            let rr: IReadResult = await pCol.load(pagination, {...query,predicateName:{$in:names}});
             rr.items = await enrich(<IPredicateRecord[]>rr.items);
             return rr;
         } else {
-            const predicates: IPredicateRecord[] = await pCol.findSome(query);
+            const predicates: IPredicateRecord[] = [];
+            for (const [col,names] of groups)
+                predicates.push(...await col.findSome<IPredicateRecord>({...query,predicateName:{$in:names}}));
             return <Predicate[]>await enrich(predicates);
         }
 
@@ -281,8 +299,7 @@ export class SemanticPackage {
             }
             if (opts.projection || opts.peerType) {
                 for (let p of predicates) {
-                    const peerType = p[whichPeer + "Type"];
-                    if (opts.peerType && opts.peerType !== "*" && opts.peerType !== peerType) continue;
+                    p.peerIsSource = incoming;
                     p.peerEntity = await self.loadEntityById(p[whichPeer + "Id"], ...fieldProjection);
                 }
             }
@@ -294,11 +311,10 @@ export class SemanticPackage {
         source: AbstractEntity | string,
         target: AbstractEntity | string,
         bidirectional: boolean,
-        predicateName?: string
+        predicateName?: string, exactTypes=false
     ): Promise<Predicate[]> {
         await this.ready();
         if (!source || !target) return [];
-        const predicates = await this.collectionManager.predicateCollection();
         const sourceId = source["id"] || source;
         const targetId = target["id"] || target;
         const query: any = {};
@@ -308,8 +324,12 @@ export class SemanticPackage {
             query.sourceId = sourceId;
             query.targetId = targetId;
         }
-        predicateName && (query.predicateName = predicateName);
-        return (await predicates.findSome(query)).map((rec: IPredicateRecord) => new Predicate(this, rec));
+        const result:Predicate[]=[];
+        for (const [col,names] of await this.predicateGroups(predicateName ? this.ontology.pdcr(predicateName) : undefined,exactTypes)) {
+            const records=await col.findSome<IPredicateRecord>({...query,predicateName:{$in:names}});
+            result.push(...records.map(rec=>new Predicate(this,rec)));
+        }
+        return result;
     }
 
     async collectionForEntityType(
@@ -330,7 +350,7 @@ export class SemanticPackage {
     ): Promise<T> {
         await this.ready();
         const rawTags = tags || (fields as any)?._tags;
-        fields = processTemplate(eDcr.template, fields, superSetAllowed, cutExtraFields, eDcr.clazz.name);
+        fields = processTemplate(this.ontology.entities.template(eDcr), fields, superSetAllowed, cutExtraFields, eDcr.name);
         const record = { ...fields } as any;
         if (rawTags && Array.isArray(rawTags)) {
             const rawNames = rawTags.map(t => {
@@ -368,6 +388,7 @@ export class SemanticPackage {
         options: {
             maxDepth?: number;
             predicateTypes?: string[];
+            exactTypes?: boolean;
             direction?: "outgoing" | "incoming" | "both";
             limit?: number;
         } = {}
@@ -378,6 +399,8 @@ export class SemanticPackage {
         const direction = options.direction ?? "both";
         const limit = options.limit ?? 100;
 
+        const allowed=options.predicateTypes && new Set(options.predicateTypes.flatMap(name=>
+            this.ontology.predicates.family(this.ontology.pdcr(name),options.exactTypes).map(d=>d.name)));
         const visitedEntityIds = new Set<string>([rootId]);
         const visitedPredIds = new Set<string>();
         const entities: AbstractEntity[] = [];
@@ -405,7 +428,7 @@ export class SemanticPackage {
                 }
 
                 for (const pred of hops) {
-                    if (options.predicateTypes && !options.predicateTypes.includes(pred.predicateName)) {
+                    if (allowed && !allowed.has(pred.predicateName)) {
                         continue;
                     }
                     if (!visitedPredIds.has(pred.id)) {
@@ -433,7 +456,7 @@ export class SemanticPackage {
 
     async findEntitiesByTag<T extends AbstractEntity = AbstractEntity>(
         tag: Tag | string,
-        options: { includeDescendants?: boolean; entityType?: string } = {}
+        options: { includeDescendants?: boolean; exactTypes?: boolean; entityType?: string } = {}
     ): Promise<T[]> {
         await this.ready();
         const tagObj = typeof tag === "string" ? this.tags.get(tag) : tag;
@@ -445,7 +468,7 @@ export class SemanticPackage {
         }
 
         const eDcrs = options.entityType
-            ? [this.ontology.edcr(options.entityType)].filter(Boolean)
+            ? this.ontology.entities.family(this.ontology.edcr(options.entityType),options.exactTypes)
             : this.ontology.allEntityDcrs;
 
         const query = { _tags: { $in: Array.from(targetTags) } };
@@ -462,7 +485,7 @@ export class SemanticPackage {
 
     async findPredicatesByTag(
         tag: Tag | string,
-        options: { includeDescendants?: boolean; predicateName?: string } = {}
+        options: { includeDescendants?: boolean; exactTypes?: boolean; predicateName?: string } = {}
     ): Promise<Predicate[]> {
         await this.ready();
         const tagObj = typeof tag === "string" ? this.tags.get(tag) : tag;
@@ -473,38 +496,16 @@ export class SemanticPackage {
             for (const d of tagObj.descendants) targetTags.add(d.name);
         }
 
-        const pDcrs = options.predicateName
-            ? [this.ontology.pdcr(options.predicateName)].filter(Boolean)
-            : this.ontology.allPredicateDcrs;
-
-        const query = { _tags: { $in: Array.from(targetTags) } };
+        const type=options.predicateName ? this.ontology.pdcr(options.predicateName) : undefined;
         const results: Predicate[] = [];
-        for (const pDcr of pDcrs) {
-            const pCol = await this.predicateCollection(pDcr);
-            const found = await pCol.findSome<IPredicateRecord>(query);
-            for (const item of found) {
-                results.push(new Predicate(this, item));
-            }
+        for (const [col,names] of await this.predicateGroups(type,options.exactTypes)) {
+            const found=await col.findSome<IPredicateRecord>({
+                _tags:{$in:Array.from(targetTags)},predicateName:{$in:names}
+            });
+            for (const item of found) results.push(new Predicate(this,item));
         }
         return results;
     }
-}
-
-function expandPredicate(predicateDcr?: PredicateDcr): string[] | null {
-    if (!predicateDcr) return null;
-    const names: string[] = [predicateDcr.name];
-    function collect(dcr: PredicateDcr) {
-        if (dcr.children && Array.isArray(dcr.children)) {
-            for (const child of dcr.children) {
-                if (!names.includes(child.name)) {
-                    names.push(child.name);
-                    collect(child);
-                }
-            }
-        }
-    }
-    collect(predicateDcr);
-    return names;
 }
 
 class CollectionManager {
@@ -517,7 +518,7 @@ class CollectionManager {
         initFunc: (col: EntityCollection) => void,
         eDcr: EntityDcr
     ): EntityCollection | Promise<EntityCollection> {
-        const collectionName = this.semanticPackage.name + ID_SEPARATOR + (eDcr.collectionName || eDcr.clazz.name);
+        const collectionName = this.semanticPackage.name + ID_SEPARATOR + (eDcr.collectionName || eDcr.name);
         return this.collectionForName(collectionName, false, c =>
             this.storage.makeEntityCollection(c, eDcr, initFunc)
         );

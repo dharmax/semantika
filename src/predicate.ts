@@ -1,3 +1,4 @@
+import {processTemplate} from './utils/template-processor.js'
 import {AbstractEntity} from "./abstract-entity";
 import {LoggedException} from "./utils/logged-exception";
 import {SemanticPackage} from "./semantic-package";
@@ -65,6 +66,12 @@ export class Predicate extends SemanticArtifact implements IPredicateRecord {
 
     async change(fields) {
         let pCol: PredicateCollection = await this.getCollection()
+        if (['sourceId','targetId','sourceType','targetType','predicateName'].some(k=>k in fields))
+            throw Error('Predicate endpoints and type are immutable')
+        if ('payload' in fields) {
+            const template=this.semanticPackage.ontology.predicates.template(this.dcr)
+            if (template) fields={...fields,payload:processTemplate(template,fields.payload ?? {},false,false,this.predicateName)}
+        }
         return pCol.updateDocument(this._id, fields, this._version)
     }
 

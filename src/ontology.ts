@@ -1,3 +1,4 @@
+import {Hierarchy} from './inheritance.js'
 import {SemanticPackage} from "./semantic-package.js";
 import {IRawOntology} from "./raw-ontology.js";
 import {LoggedException} from "./utils/logged-exception.js";
@@ -6,41 +7,49 @@ import {ID_SEPARATOR} from "./utils/constants.js";
 import {EntityDcr, PredicateDcr} from "./descriptors.js";
 
 export class Ontology {
-    private predicateDcrs: { [name: string]: PredicateDcr } = {};
-    private entityDcrs: { [name: string]: EntityDcr } = {};
+    readonly entities: Hierarchy<EntityDcr>
+    readonly predicates: Hierarchy<PredicateDcr>
+    private predicateDcrs: { [name: string]: PredicateDcr } = Object.create(null);
+    private entityDcrs: { [name: string]: EntityDcr } = Object.create(null);
 
     constructor(readonly semanticPackage: SemanticPackage, readonly definitions: IRawOntology) {
-        const self = this;
-        let allPdcrs = this.predicateDcrs;
+        for (const entity of definitions.entityDcrs) {
+            if (this.entityDcrs[entity.name]) throw Error('Duplicate entity descriptor '+entity.name)
+            this.entityDcrs[entity.name]=entity
+            entity.semanticPackage=semanticPackage
+        }
+        const register=(p:PredicateDcr)=>{
+            if (this.predicateDcrs[p.name]===p) return
+            if (this.predicateDcrs[p.name]) throw Error('Duplicate predicate descriptor '+p.name)
+            this.predicateDcrs[p.name]=p
+            p.semanticPackage=semanticPackage
+            for (const parent of p.parents) {
+                if (!parent.children.includes(p)) parent.children.push(p)
+                register(parent)
+            }
+            for (const child of p.children) {
+                if (!child.parents.includes(p)) child.parents.push(p)
+                register(child)
+            }
+        }
+        definitions.predicateDcrs.forEach(register)
+        this.entities=new Hierarchy(this.allEntityDcrs,d=>d.template)
+        this.predicates=new Hierarchy(this.allPredicateDcrs,d=>d.payload)
+        for (const p of this.allPredicateDcrs) {
+            for (const group of [p.rules?.sourceTypes,p.rules?.targetTypes]) {
+                if (group===undefined) continue
+                if (!Array.isArray(group) || !group.length) throw Error('Invalid endpoint types for '+p.name)
+                for (const name of group) this.edcr(name)
+            }
+        }
+    }
 
-        process(definitions.predicateDcrs);
-
-        function process(predicateDcrs: PredicateDcr[], parent: PredicateDcr = undefined) {
-            definitions.entityDcrs.forEach(e => {
-                self.entityDcrs[e.name] = e;
-                self.entityDcrs[e.name].semanticPackage = semanticPackage;
-            });
-            for (let pd of predicateDcrs) {
-                const e = allPdcrs[pd.name];
-                if (e) {
-                    if (e === pd) {
-                        if (parent && !pd.parents.includes(parent)) {
-                            pd.parents.push(parent);
-                        }
-                        continue;
-                    }
-                    throw new LoggedException('Duplicate predicate descriptor: ' + pd.name);
-                }
-                allPdcrs[pd.name] = pd;
-                pd.semanticPackage = self.semanticPackage;
-                pd.parents.forEach(pParent => {
-                    if (!pParent.children.includes(pd))
-                        pParent.children.push(pd);
-                });
-                if (parent && !pd.parents.includes(parent))
-                    pd.parents.push(parent);
-
-                pd.children && process(pd.children, pd);
+    validateEndpoints(p:PredicateDcr,source:string,target:string) {
+        for (const part of this.predicates.lineage(p)) {
+            for (const [side,name] of [['sourceTypes',source],['targetTypes',target]]) {
+                const types:string[] = part.rules?.[side]
+                if (types && !this.entities.lineage(this.edcr(name)).some(d=>types.includes(d.name)))
+                    throw Error(p.name+' violates '+part.name+' '+side+' for '+name)
             }
         }
     }
@@ -86,8 +95,14 @@ export class Ontology {
     exportSchema() {
         return {
             semanticPackage: this.semanticPackage.name,
-            entities: Object.fromEntries(Object.entries(this.entityDcrs).map(([name, dcr]) => [name, dcr.toJSON()])),
-            predicates: Object.fromEntries(Object.entries(this.predicateDcrs).map(([name, dcr]) => [name, dcr.toJSON()])),
+            entities: Object.fromEntries(Object.entries(this.entityDcrs).map(([name, dcr]) => [name, {
+                ...dcr.toJSON(), fields:Object.keys(this.entities.template(dcr) ?? {}),
+                ancestors:this.entities.lineage(dcr).filter(t=>t!==dcr).map(t=>t.name)
+            }])),
+            predicates: Object.fromEntries(Object.entries(this.predicateDcrs).map(([name, dcr]) => [name, {
+                ...dcr.toJSON(), payloadFields:Object.keys(this.predicates.template(dcr) ?? {}),
+                ancestors:this.predicates.lineage(dcr).filter(t=>t!==dcr).map(t=>t.name)
+            }])),
             tags: this.semanticPackage.tags?.toJSON() ?? {}
         };
     }
