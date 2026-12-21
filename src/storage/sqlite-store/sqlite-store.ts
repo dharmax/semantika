@@ -5,6 +5,13 @@ import {SemanticPackage} from "../../semantic-package.js";
 import {EntityCollection} from "../../entities-collection.js";
 import {PredicateCollection} from "../../predicates-collection.js";
 
+type SqliteBatchChange = {
+    collectionName: string;
+    id: string;
+    expectedVersion: number | null;
+    record?: Record<string, unknown> | null;
+};
+
 export class SqliteStore extends AbstractStorage {
     public db: any;
     private dbPath: string;
@@ -75,10 +82,44 @@ export class SqliteStore extends AbstractStorage {
      * Assertions and writes share one immediate transaction, including across processes.
      * This method never awaits or changes caller-owned entities. Returned records are fresh DTOs.
      */
-    applyBatch(changes: ReadonlyArray<{
-        collectionName: string; id: string; expectedVersion: number | null;
-        record?: Record<string, unknown> | null;
-    }>): Array<Record<string, unknown>> {
+    applyBatch(changes: ReadonlyArray<SqliteBatchChange>): Array<Record<string, unknown>> {
+        return this.runBatch(changes);
+    }
+
+    /** Include related, synchronous application writes on this connection in the
+     * same commit. The host callback must not perform transaction control, I/O
+     * or asynchronous work. It runs only after the entire batch is valid and
+     * its writes have succeeded, and no result is returned before commit.
+     */
+    applyBatchWith(
+        changes: ReadonlyArray<SqliteBatchChange>,
+        writeRelated: () => undefined
+    ): Array<Record<string, unknown>> {
+        if (typeof writeRelated !== "function" || Object.prototype.toString.call(writeRelated) === "[object AsyncFunction]")
+            throw new TypeError("Related SQLite writes require a synchronous callback.");
+        return this.runBatch(changes, writeRelated);
+    }
+
+    /** Synchronously read exact-match DTOs from an initialized SQLite collection.
+     * Use the public name from its EntityCollection, not a caller-supplied name.
+     */
+    readCollection<T extends Record<string, unknown>>(
+        collectionName: string,
+        criteria: Readonly<Record<string, string | number | boolean>> = {}
+    ): T[] {
+        const entries = Object.entries(criteria);
+        if (!/^[a-zA-Z0-9_-]+$/.test(collectionName) ||
+            entries.some(([field, value]) =>
+                !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(field) ||
+                !["string", "number", "boolean"].includes(typeof value) ||
+                (typeof value === "number" && !Number.isFinite(value))))
+            throw new TypeError("Invalid SQLite collection or exact-match criteria.");
+        // Pass only validated own criteria to the native query builder.
+        const ownCriteria = Object.assign(Object.create(null), Object.fromEntries(entries));
+        return new SqliteBasicCollection(this.db, collectionName).findSomeSync<T>(ownCriteria);
+    }
+
+    private runBatch(changes: ReadonlyArray<SqliteBatchChange>, writeRelated?: () => undefined): Array<Record<string, unknown>> {
         const activeTransaction = this.db.inTransaction ?? this.db.isTransaction;
         if (activeTransaction !== false) throw new Error("Batch requires an independent native SQLite transaction.");
         const keys = new Set<string>();
@@ -134,6 +175,8 @@ export class SqliteStore extends AbstractStorage {
                     result.push({...JSON.parse(change.data), _id: change.id, _version: version, _created: created, _lastUpdate: now});
                 }
             }
+            if (writeRelated && writeRelated() !== undefined)
+                throw new TypeError("Related SQLite writes must return undefined.");
             this.db.exec("COMMIT");
             return result;
         } catch (error) {

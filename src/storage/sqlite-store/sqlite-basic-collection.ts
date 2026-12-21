@@ -194,6 +194,11 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
     }
 
     async findSome<T>(query: any, options: IFindOptions = {}): Promise<T[]> {
+        const records = this.findSomeSync<T>(query, options);
+        return options.filterFunction ? await options.filterFunction(records) : records;
+    }
+
+    findSomeSync<T>(query: any, options: Omit<IFindOptions, "filterFunction"> = {}): T[] {
         const params: any[] = [];
         let sql = `SELECT * FROM "${this.tableName}"`;
         sql += this.buildWhereClause(query, params);
@@ -218,7 +223,7 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
         try {
             const rows = stmt.all(...params);
 
-            let results: any[] = rows.map((r: any) => {
+            const results: any[] = rows.map((r: any) => {
                 const data = JSON.parse(r.data || "{}");
                 const item = {
                     ...data,
@@ -236,10 +241,6 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
                 }
                 return item;
             });
-
-            if (options.filterFunction) {
-                results = await options.filterFunction(results);
-            }
 
             return results as T[];
         } finally {
