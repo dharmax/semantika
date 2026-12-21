@@ -45,8 +45,8 @@ export class MongoStore extends AbstractStorage {
         return this.dbClient.db().collection(name);
     }
 
-    makeEntityCollection(physicalCollection: IPhysicalCollection, eDcr: EntityDcr, initFunc: (col: EntityCollection) => void): EntityCollection {
-        const c = new EntityCollection(eDcr, this.makeBasicCollection(physicalCollection));
+    makeEntityCollection(physicalCollection: IPhysicalCollection, eDcr: EntityDcr, initFunc: (col: EntityCollection) => void, semanticPackage?: SemanticPackage): EntityCollection {
+        const c = new EntityCollection(eDcr, this.makeBasicCollection(physicalCollection), semanticPackage);
         initFunc && initFunc(c);
         return c;
     }

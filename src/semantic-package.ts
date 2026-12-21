@@ -520,7 +520,7 @@ class CollectionManager {
     ): EntityCollection | Promise<EntityCollection> {
         const collectionName = this.semanticPackage.name + ID_SEPARATOR + (eDcr.collectionName || eDcr.name);
         return this.collectionForName(collectionName, false, c =>
-            this.storage.makeEntityCollection(c, eDcr, initFunc)
+            this.storage.makeEntityCollection(c, eDcr, initFunc, this.semanticPackage)
         );
     }
 

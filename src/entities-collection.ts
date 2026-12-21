@@ -1,3 +1,4 @@
+import type {SemanticPackage} from "./semantic-package.js";
 import {ArtifactCollection} from "./artifact-collection";
 import {EntityDcr} from "./descriptors";
 import {IFindOptions, IPhysicalCollection, StreamFormats} from "./storage";
@@ -8,7 +9,7 @@ import {IReadOptions, IReadResult} from "./types";
 
 export class EntityCollection extends ArtifactCollection {
 
-    constructor(private entityDcr: EntityDcr, collection: IPhysicalCollection) {
+    constructor(private entityDcr: EntityDcr, collection: IPhysicalCollection, private readonly packageInstance?: SemanticPackage) {
         super(collection)
     }
 
@@ -17,7 +18,7 @@ export class EntityCollection extends ArtifactCollection {
     }
 
     get semanticPackage() {
-        return this.entityDcr.semanticPackage
+        return this.packageInstance ?? this.entityDcr.semanticPackage
     }
 
 

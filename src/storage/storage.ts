@@ -68,7 +68,8 @@ export abstract class AbstractStorage {
     abstract makeEntityCollection(
         physicalCollection: IPhysicalCollection,
         eDcr: EntityDcr,
-        initFunc: (col: EntityCollection) => void
+        initFunc: (col: EntityCollection) => void,
+        semanticPackage?: SemanticPackage
     ): EntityCollection;
 
     abstract makePredicateCollection(
