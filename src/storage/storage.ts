@@ -1,3 +1,4 @@
+/** Responsibility: Define storage-independent collection contracts and optional native capabilities. Scope: Shared types, not backend implementations. */
 import {FilterFunction, IReadOptions, IReadResult, SortSpec} from '../types.js';
 import {EntityDcr} from "../descriptors.js";
 import {SemanticPackage} from "../semantic-package.js";
@@ -8,6 +9,21 @@ import {AbstractEntity} from "../abstract-entity.js";
 export type StorageSession = any;
 export type QueryDictionary = { [name: string]: (...params: any[]) => Object };
 export type Cursor<T = any> = any;
+
+/** A native indexed-text lookup on one physical collection. The filter is trusted application code. */
+export interface TextSearchOptions {
+    query: string;
+    filter?: Object;
+    from?: number;
+    count?: number;
+    /** Omit to use the index's language; use 'none' for exact multilingual word tokens. */
+    language?: string;
+    maxTimeMS?: number;
+}
+export interface TextSearchResult {
+    items: Array<{ id: string; score: number }>;
+    totalFiltered: number;
+}
 
 export interface ICollection {
     readonly name: string;
@@ -47,6 +63,9 @@ export interface ICollection {
     deleteByQuery(query: any): Promise<any>;
 
     ensureIndex(keys: Object, options?: any): any;
+
+    /** Optional storage capability: no silent scan fallback on another backend. */
+    searchText?(options: TextSearchOptions): Promise<TextSearchResult>;
 
     findOneAndModify(criteria: any, change: Object): Promise<any>;
 

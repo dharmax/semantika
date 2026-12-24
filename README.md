@@ -143,6 +143,25 @@ class Task extends AbstractEntity {
 
 ---
 
+## Indexed full-text search (MongoDB)
+
+Search actual text in a particular entity collection, independently of the tag taxonomy. Initialize the index explicitly once. Await setup before accepting searches; index conflicts are reported by MongoDB rather than silently dropping an index. On MongoDB, first predicate-collection access also awaits its default uniqueness and descriptor indexes before returning; existing duplicates cause an explicit initialization failure, not auto-repair.
+
+```ts
+const articles = await sp.collectionForEntityType(Article.dcr);
+await articles.ensureIndex(
+    { title: 'text', body: 'text' },
+    { weights: { title: 8, body: 1 }, default_language: 'none', language_override: '_textSearchLanguage' }
+);
+const { items, totalFiltered } = await articles.searchText({
+    query: 'moon',
+    filter: { status: 'public' },
+    from: 0, count: 20, language: 'none'
+});
+```
+
+Each item is `{id, score}` with MongoDB's native text score; order is decreasing score and then ID. The total and page come from one filtered aggregation. Hydrate the IDs as needed with existing entity APIs. Pass trusted application filters (authorization/visibility) before ranking and counting; never take raw filters directly from untrusted search input. Use one text index per physical collection and choose fields/weights appropriate to that entity type. The example uses `none` for multilingual exact word tokens, avoiding Mongo's default language override on records whose `language` field contains an unsupported language such as Hebrew. This is not stemming for Hebrew, arbitrary substring, typo matching, joined text, vector search or a taxonomy lookup. If omitted, query language uses the index's own language. SQLite/Postgres and other backends explicitly reject this capability until implemented; no hidden collection scan fallback. Run native Mongo actor tests against a disposable local server by setting `SEMANTIKA_TEST_MONGO=mongodb://127.0.0.1:27017` before `bun test`; with no URI supplied, Mongo tests are visibly skipped, not treated as successes.
+
 ## 🏷️ Durable Tags and Semantic Search
 
 Tags are canonical names stored on artifacts. Their aliases, taxonomy and constraints live in a durable package registry. New artifact assignments must resolve to a registered tag; define tags first rather than creating semantic identities implicitly. After constructing a package, call `await sp.ready()` before synchronous taxonomy reads. Async package operations wait for readiness automatically.

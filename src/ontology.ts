@@ -1,3 +1,4 @@
+/** Responsibility: Register ontology descriptors, inheritance and descriptor-owned index definitions. Scope: Schema validation and indexes, not application records. */
 import {Hierarchy} from './inheritance.js'
 import {SemanticPackage} from "./semantic-package.js";
 import {IRawOntology} from "./raw-ontology.js";
@@ -108,14 +109,14 @@ export class Ontology {
     }
 
     /** Initialize descriptor indexes with the collection that owns their lifetime. */
-    initializePredicateIndexes(collection: PredicateCollection): void {
+    async initializePredicateIndexes(collection: PredicateCollection): Promise<void> {
         for (const dcr of Object.values(this.predicateDcrs)) {
             const name = dcr.collectionName || this.semanticPackage.name + ID_SEPARATOR + "_Predicates";
             if (name !== collection.name || !dcr.keys) continue;
             for (const entry of Object.values(dcr.keys)) {
                 for (const key of Object.values(entry)) {
-                    collection.ensureIndex({sourceId: 1, [key]: 1, targetId: 1});
-                    collection.ensureIndex({targetId: 1, [key]: 1, sourceId: 1});
+                    await collection.ensureIndex({sourceId: 1, [key]: 1, targetId: 1});
+                    await collection.ensureIndex({targetId: 1, [key]: 1, sourceId: 1});
                 }
             }
         }

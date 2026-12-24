@@ -1,3 +1,4 @@
+/** Responsibility: Compose semantic package, ontology and concrete entity/predicate collections. Scope: Public semantic graph operations and collection readiness. */
 import {RawOntology} from "./raw-ontology.js";
 import {AbstractEntity} from "./abstract-entity.js";
 import {validateArtifactTags} from "./semantic-artifact.js";
@@ -533,10 +534,11 @@ class CollectionManager {
         const pDcr = typeof p === "string" ? undefined : p instanceof PredicateDcr ? p : p?.dcr;
         const collectionName = typeof p === "string" ? p
             : pDcr?.collectionName || this.semanticPackage.name + ID_SEPARATOR + "_Predicates";
-        return this.collectionForName(collectionName, true, c => {
+        return this.collectionForName(collectionName, true, async c => {
             const col = this.storage.makePredicateCollection(this.semanticPackage, c);
-            if (typeof p === "string") predicateInitFunction(col);
-            this.semanticPackage.ontology.initializePredicateIndexes(col);
+            await col.indexesReady();
+            if (typeof p === "string") await predicateInitFunction(col);
+            await this.semanticPackage.ontology.initializePredicateIndexes(col);
             return col;
         });
     }
@@ -544,7 +546,7 @@ class CollectionManager {
     async collectionForName<T extends ArtifactCollection>(
         name: string,
         forPredicate: boolean,
-        wrapper: (pc: IPhysicalCollection) => ArtifactCollection
+        wrapper: (pc: IPhysicalCollection) => ArtifactCollection | Promise<ArtifactCollection>
     ): Promise<T> {
         return new Promise<T>((resolve, reject) => {
             this.collectionMutex.lock(() => {
@@ -555,8 +557,8 @@ class CollectionManager {
                 } else {
                     this.storage
                         .getPhysicalCollection(name, forPredicate)
-                        .then(physicalCollection => {
-                            const newCollection = wrapper(physicalCollection);
+                        .then(async physicalCollection => {
+                            const newCollection = await wrapper(physicalCollection);
                             this.collections[name] = newCollection;
                             this.collectionMutex.release();
                             resolve(newCollection as T);
@@ -571,8 +573,8 @@ class CollectionManager {
     }
 }
 
-const predicateInitFunction = (col: any) => {
-    col.ensureIndex(
+const predicateInitFunction = async (col: any) => {
+    await col.ensureIndex(
         {
             predicateName: 1,
             sourceId: 1,
@@ -580,7 +582,7 @@ const predicateInitFunction = (col: any) => {
         },
         {}
     );
-    col.ensureIndex(
+    await col.ensureIndex(
         {
             predicateName: 1,
             targetId: 1,
@@ -588,21 +590,21 @@ const predicateInitFunction = (col: any) => {
         },
         {}
     );
-    col.ensureIndex(
+    await col.ensureIndex(
         {
             sourceId: 1,
             keys: 1
         },
         {}
     );
-    col.ensureIndex(
+    await col.ensureIndex(
         {
             targetId: 1,
             keys: 1
         },
         {}
     );
-    col.ensureIndex(
+    await col.ensureIndex(
         {
             sourceId: 1,
             targetId: 1,

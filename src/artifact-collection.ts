@@ -1,4 +1,5 @@
-import {ICollection, IFindOptions, IPhysicalCollection} from "./storage";
+/** Responsibility: Delegate artifact collection operations through a selected physical backend. Scope: Collection API, not application-level ranking. */
+import {ICollection, IFindOptions, IPhysicalCollection, TextSearchOptions, TextSearchResult} from "./storage";
 import {FindCursor as Cursor} from "mongodb";
 import {IReadOptions, IReadResult} from "./types";
 import {SemanticPackage} from "./semantic-package";
@@ -35,6 +36,13 @@ export abstract class ArtifactCollection implements ICollection {
 
     ensureIndex(keys: Object, options?): any {
         return this.physicalCollection.ensureIndex(keys, options)
+    }
+
+    /** Search this exact collection, returning score-ranked IDs and the filtered count. */
+    async searchText(options: TextSearchOptions): Promise<TextSearchResult> {
+        if (typeof this.physicalCollection.searchText !== 'function')
+            throw new Error('Indexed text search is not supported by this storage backend.')
+        return this.physicalCollection.searchText(options)
     }
 
     find(query, options: IFindOptions): Promise<Cursor> {

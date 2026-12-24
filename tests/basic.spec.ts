@@ -1,3 +1,4 @@
+/** Responsibility: Exercise real Mongo semantic entities and predicates. Scope: Explicit disposable loopback test database, no simulated passes. */
 import * as joi from 'joi';
 import {AbstractEntity, DuplicateKeyError, EntityDcr, PredicateDcr, SemanticPackage, MongoStore} from '../src/index.js';
 import {EntityTemplate} from "../src/utils/template-processor.js";
@@ -23,41 +24,32 @@ const worksFor = new PredicateDcr('worksFor', [], {target:['name']}, {
     end: joi.date(),
 });
 
-describe("Testing Semantika Mongo Store (Integration)", function () {
+const uri=process.env.SEMANTIKA_TEST_MONGO;
+describe.skipIf(!uri)("Testing Semantika Mongo Store (Integration)", function () {
     let sp: SemanticPackage;
     let storage: MongoStore;
-    let isMongoAvailable = false;
+    let connected = false;
+    const name='semantika-basic-'+crypto.randomUUID().replaceAll('-','');
 
     beforeAll(async () => {
-        try {
-            storage = new MongoStore('mongodb://localhost:27017/testing-semantika?serverSelectionTimeoutMS=300&connectTimeoutMS=300');
-            await storage.connect();
-            await storage.purgeDatabase();
-            isMongoAvailable = true;
-
-            sp = new SemanticPackage('main', {
-                entityDcrs: [Person.dcr, WorkPlace.dcr],
-                predicateDcrs: [worksFor]
-            }, storage);
-        } catch {
-            isMongoAvailable = false;
-        }
+        if(!/^mongodb:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/u.test(uri!))throw Error('Use a disposable loopback MongoDB');
+        storage = new MongoStore(uri!.replace(/\/$/,'')+'/'+name);
+        await storage.connect();
+        connected=true;
+        sp = new SemanticPackage('main', {
+            entityDcrs: [Person.dcr, WorkPlace.dcr],
+            predicateDcrs: [worksFor]
+        }, storage);
     });
 
     afterAll(async () => {
-        if (storage && isMongoAvailable) {
-            try {
-                await storage.close();
-            } catch {}
+        if (storage && connected) {
+            try { if(name.startsWith('semantika-basic-'))await storage.purgeDatabase(); }
+            finally { await storage.close(); }
         }
     });
 
     it("should be able to create a Semantic Package and a collection when Mongo is running", async () => {
-        if (!isMongoAvailable) {
-            expect(true).toBe(true);
-            return;
-        }
-
         const george = await sp.createEntity<Person>(Person.dcr, {name: 'George'});
         const hooli = await sp.createEntity<WorkPlace>(WorkPlace.dcr, {name: 'Hooli'});
 
@@ -77,11 +69,6 @@ describe("Testing Semantika Mongo Store (Integration)", function () {
     });
 
     it('should delete properly in Mongo', async () => {
-        if (!isMongoAvailable) {
-            expect(true).toBe(true);
-            return;
-        }
-
         const moshe = await sp.createEntity<Person>(Person.dcr, {name: 'Moshe'});
         await moshe.erase();
         expect(await sp.loadEntity(moshe.id)).toBeNull();
@@ -93,11 +80,6 @@ describe("Testing Semantika Mongo Store (Integration)", function () {
     });
 
     it("should use basic collection in Mongo", async () => {
-        if (!isMongoAvailable) {
-            expect(true).toBe(true);
-            return;
-        }
-
         const col = await sp.basicCollection('basic');
         await col.append({x: 10, y: 'bla'});
 

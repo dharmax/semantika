@@ -1,8 +1,9 @@
+/** Responsibility: Implement physical collection operations using MongoDB. Scope: Native queries and score paging, not semantic or application ranking. */
 import {ChangeStream, Collection as MongoCollection, FindCursor as Cursor, CreateIndexesOptions as IndexOptions, CountDocumentsOptions as MongoCountPreferences,} from "mongodb";
 import {LoggedException} from "../../utils/logged-exception.js";
 import {IReadOptions, IReadResult} from "../../types.js";
 import {generate} from "short-uuid";
-import {DuplicateKeyError, ICollection, IFindOptions, IPhysicalCollection, StreamFormats} from "../storage.js";
+import {DuplicateKeyError, ICollection, IFindOptions, IPhysicalCollection, StreamFormats, TextSearchOptions, TextSearchResult} from "../storage.js";
 import {arrayToProjection} from "../../utils/array-to-projection.js";
 
 export class MongoBasicCollection implements IPhysicalCollection, ICollection {
@@ -182,6 +183,33 @@ export class MongoBasicCollection implements IPhysicalCollection, ICollection {
 
     ensureIndex(keys: Object, options?: IndexOptions) {
         return this.collection.createIndex(keys as any, options)
+    }
+
+    /** Native Mongo text score, exact collection and filtered count from one aggregation. */
+    async searchText(options: TextSearchOptions): Promise<TextSearchResult> {
+        const {query, filter, from = 0, count = 50, language, maxTimeMS = 10_000} = options
+        if (typeof query !== 'string' || !query.trim() || query.length > 4096 ||
+            !Number.isSafeInteger(from) || from < 0 || !Number.isSafeInteger(count) || count < 1 || count > 1000 ||
+            !Number.isSafeInteger(maxTimeMS) || maxTimeMS < 1 ||
+            (language !== undefined && (typeof language !== 'string' || !language.trim())) ||
+            (filter !== undefined && (!filter || typeof filter !== 'object' || Array.isArray(filter))))
+            throw new RangeError('Text search requires a nonempty query, valid language/filter and bounded page.')
+        const match = {$text: {$search: query, ...(language === undefined ? {} : {$language: language})},
+            ...(filter === undefined ? {} : {$and: [filter]})}
+        // Materialize native metadata before the facet. The same filtered set supplies both total and page.
+        const [page] = await this.collection.aggregate<{
+            totals: Array<{ count: number }>;
+            items: Array<{ _id: unknown; score: number }>;
+        }>([
+            {$match: match},
+            {$project: {_id: 1, score: {$meta: 'textScore'}}},
+            {$facet: {
+                totals: [{$count: 'count'}],
+                items: [{$sort: {score: -1, _id: 1}}, {$skip: from}, {$limit: count}]
+            }}
+        ], {maxTimeMS}).toArray()
+        return {items: (page?.items ?? []).map(row => ({id: String(row._id), score: row.score})),
+            totalFiltered: page?.totals[0]?.count ?? 0}
     }
 
     async findOneAndModify(criteria: any, change: Object) {
