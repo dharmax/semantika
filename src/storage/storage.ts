@@ -16,8 +16,9 @@ export interface TextSearchOptions {
     filter?: Object;
     from?: number;
     count?: number;
-    /** Omit to use the index's language; use 'none' for exact multilingual word tokens. */
+    /** Omit to use the index's language; use 'none' for exact multilingual word tokens (SQLite supports only 'none'). */
     language?: string;
+    /** Backend-specific timeout; synchronous SQLite rejects a supplied timeout. */
     maxTimeMS?: number;
 }
 export interface TextSearchResult {
