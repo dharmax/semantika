@@ -1,9 +1,8 @@
 /** Responsibility: Delegate artifact collection operations through a selected physical backend. Scope: Collection API, not application-level ranking. */
-import {ICollection, IFindOptions, IPhysicalCollection, TextSearchOptions, TextSearchResult} from "./storage";
-import {FindCursor as Cursor} from "mongodb";
-import {IReadOptions, IReadResult} from "./types";
-import {SemanticPackage} from "./semantic-package";
-import {AbstractEntity} from "./abstract-entity";
+import {Cursor,ICollection, IFindOptions, IPhysicalCollection, TextSearchOptions, TextSearchResult} from "./storage/index.js";
+import {IReadOptions, IReadResult} from "./types.js";
+import {SemanticPackage} from "./semantic-package.js";
+import {AbstractEntity} from "./abstract-entity.js";
 
 export abstract class ArtifactCollection implements ICollection {
     protected constructor(protected physicalCollection: IPhysicalCollection) {
@@ -11,12 +10,12 @@ export abstract class ArtifactCollection implements ICollection {
 
     get name(): string { return this.physicalCollection.name; }
 
-    append(doc: Object & { _id? }) {
+    append(doc: Object & { _id?:string }) {
         doc._id = this.createId()
         return this.physicalCollection.append(doc)
     }
 
-    count(query, opts?): Promise<number> {
+    count(query:unknown, opts?:unknown): Promise<number> {
         return this.physicalCollection.count(query, opts)
     }
 
@@ -30,11 +29,11 @@ export abstract class ArtifactCollection implements ICollection {
         return this.physicalCollection.deleteByQuery(query)
     }
 
-    distinct(field: string, query, options: IFindOptions): Promise<any> {
+    distinct(field: string, query:unknown, options: IFindOptions): Promise<any> {
         return this.physicalCollection.distinct(field, query, options)
     }
 
-    ensureIndex(keys: Object, options?): any {
+    ensureIndex(keys: Object, options?:unknown): any {
         return this.physicalCollection.ensureIndex(keys, options)
     }
 
@@ -45,7 +44,7 @@ export abstract class ArtifactCollection implements ICollection {
         return this.physicalCollection.searchText(options)
     }
 
-    find(query, options: IFindOptions): Promise<Cursor> {
+    find(query:unknown, options: IFindOptions): Promise<Cursor> {
         return this.physicalCollection.find(query, options)
     }
 
@@ -54,12 +53,12 @@ export abstract class ArtifactCollection implements ICollection {
         return this.physicalCollection.findById(...arguments)
     }
 
-    findGenerator(query, options: IFindOptions): AsyncGenerator<Object> {
+    findGenerator(query:unknown, options: IFindOptions): AsyncGenerator<Object> {
         // @ts-ignore
         return this.physicalCollection.findGenerator(...arguments)
     }
 
-    findOne<T extends AbstractEntity>(query, projection?: string[]): Promise<T> {
+    findOne<T extends AbstractEntity>(query:unknown, projection?: string[]): Promise<T> {
         // @ts-ignore
         return this.physicalCollection.findOne(...arguments)
     }
@@ -69,12 +68,12 @@ export abstract class ArtifactCollection implements ICollection {
         return this.physicalCollection.findOneAndModify(...arguments)
     }
 
-    findSome<T>(query, options?: IFindOptions): Promise<T[]> {
+    findSome<T>(query:unknown, options?: IFindOptions): Promise<T[]> {
         // @ts-ignore
         return this.physicalCollection.findSome(...arguments)
     }
 
-    findSomeStream<T>(query, options: IFindOptions, format): Promise<Cursor<T>> {
+    findSomeStream<T>(query:unknown, options: IFindOptions, format?:import("./storage/index.js").StreamFormats): Promise<Cursor<T>> {
         // @ts-ignore
         return this.physicalCollection.findSomeStream(...arguments)
     }
@@ -101,7 +100,7 @@ export abstract class ArtifactCollection implements ICollection {
         return this.physicalCollection.updateDocumentUnsafe(...arguments)
     }
 
-    watch(callback: (change) => Promise<boolean>, ...args): void {
+    watch(callback: (change:unknown) => Promise<boolean>, ...args:unknown[]): void {
         // @ts-ignore
         return this.physicalCollection.watch(...arguments)
     }

@@ -5,6 +5,7 @@ import {IRawOntology} from "./raw-ontology.js";
 import {LoggedException} from "./utils/logged-exception.js";
 import type {PredicateCollection} from "./predicates-collection.js";
 import {ID_SEPARATOR} from "./utils/constants.js";
+import type {ArtifactKind} from "./semantic-artifact.js";
 import {EntityDcr, PredicateDcr} from "./descriptors.js";
 
 export class Ontology {
@@ -36,21 +37,26 @@ export class Ontology {
         definitions.predicateDcrs.forEach(register)
         this.entities=new Hierarchy(this.allEntityDcrs,d=>d.template)
         this.predicates=new Hierarchy(this.allPredicateDcrs,d=>d.payload)
-        for (const p of this.allPredicateDcrs) {
-            for (const group of [p.rules?.sourceTypes,p.rules?.targetTypes]) {
-                if (group===undefined) continue
-                if (!Array.isArray(group) || !group.length) throw Error('Invalid endpoint types for '+p.name)
-                for (const name of group) this.edcr(name)
+        for(const p of this.allPredicateDcrs){
+            for(const [kind,group] of [["entity",p.rules?.sourceTypes],["entity",p.rules?.targetTypes],
+                ["predicate",p.rules?.sourcePredicateTypes],["predicate",p.rules?.targetPredicateTypes]] as const){
+                if(group===undefined)continue
+                if(!Array.isArray(group)||!group.length)throw Error("Invalid endpoint types for "+p.name)
+                for(const name of group)kind==="entity"?this.edcr(name):this.pdcr(name)
             }
         }
     }
 
-    validateEndpoints(p:PredicateDcr,source:string,target:string) {
-        for (const part of this.predicates.lineage(p)) {
-            for (const [side,name] of [['sourceTypes',source],['targetTypes',target]]) {
-                const types:string[] = part.rules?.[side]
-                if (types && !this.entities.lineage(this.edcr(name)).some(d=>types.includes(d.name)))
-                    throw Error(p.name+' violates '+part.name+' '+side+' for '+name)
+    validateEndpoints(p:PredicateDcr,source:string,target:string,sourceKind:ArtifactKind="entity",targetKind:ArtifactKind="entity"){
+        for(const part of this.predicates.lineage(p)){
+            for(const [side,name,kind] of [["source",source,sourceKind],["target",target,targetKind]] as const){
+                const entities=side==="source"?part.rules?.sourceTypes:part.rules?.targetTypes
+                const predicates=side==="source"?part.rules?.sourcePredicateTypes:part.rules?.targetPredicateTypes
+                if(!entities&&!predicates)continue
+                const allowed=kind==="entity"?entities:predicates
+                const lineage=kind==="entity"?this.entities.lineage(this.edcr(name)):this.predicates.lineage(this.pdcr(name))
+                if(!allowed||!lineage.some(d=>allowed.includes(d.name)))
+                    throw Error(p.name+" violates "+part.name+" "+side+"Types for "+kind+" "+name)
             }
         }
     }

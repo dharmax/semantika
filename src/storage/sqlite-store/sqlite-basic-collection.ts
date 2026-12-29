@@ -117,6 +117,8 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
         const isCoreColumn = ["_id", "_version", "_created", "_lastUpdate"].includes(key);
         const colExpr = isCoreColumn ? `"${key}"` : `json_extract(data, '$.' || '${key}')`;
 
+        if(val===null)return `${colExpr} IS NULL`; // Mongo null also matches a missing field.
+
         if (key === "_tags" || key === "tags") {
             if (typeof val === "string") {
                 params.push(val);

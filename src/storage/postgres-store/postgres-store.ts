@@ -1,9 +1,12 @@
+import {createRequire} from "node:module";
 import {AbstractStorage, ICollection, IPhysicalCollection, StorageSession} from "../storage.js";
 import {EntityDcr} from "../../descriptors.js";
 import {PostgresBasicCollection} from "./postgres-basic-collection.js";
 import {SemanticPackage} from "../../semantic-package.js";
 import {EntityCollection} from "../../entities-collection.js";
 import {PredicateCollection} from "../../predicates-collection.js";
+
+const require = createRequire(import.meta.url);
 
 export class PostgresStore extends AbstractStorage {
     public pool: any;
@@ -14,8 +17,7 @@ export class PostgresStore extends AbstractStorage {
             this.pool = configOrPool;
         } else {
             try {
-                // @ts-ignore
-                const { Pool } = require("pg");
+                    const { Pool } = require("pg");
                 this.pool = new Pool(configOrPool);
             } catch {
                 throw new Error("PostgreSQL driver not found. Please install 'pg' to use PostgresStore: `npm install pg`");

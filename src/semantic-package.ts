@@ -1,7 +1,7 @@
 /** Responsibility: Compose semantic package, ontology and concrete entity/predicate collections. Scope: Public semantic graph operations and collection readiness. */
 import {RawOntology} from "./raw-ontology.js";
 import {AbstractEntity} from "./abstract-entity.js";
-import {validateArtifactTags} from "./semantic-artifact.js";
+import {validateArtifactTags,SemanticArtifact,type ArtifactKind} from "./semantic-artifact.js";
 import {LoggedException} from "./utils/logged-exception.js";
 import {IFindPredicatesOptions, IReadOptions, IReadResult} from "./types.js";
 import {Predicate} from "./predicate.js";
@@ -83,7 +83,7 @@ export class SemanticPackage {
         } else {
             Object.assign(e, { id, _version: 1 });
         }
-        return e;
+        return e as T;
     }
 
     /**
@@ -105,6 +105,16 @@ export class SemanticPackage {
         if (!eDcr) throw new Error(`No such entity type ${entityTypeName}`);
         // @ts-ignore
         return this.loadEntity(id, eDcr, ...projection);
+    }
+
+    /** Load a graph endpoint by its explicit persisted kind; legacy records are entities. */
+    async loadArtifactById(id:string,kind:ArtifactKind,...projection:string[]):Promise<SemanticArtifact>{
+        if(kind==="entity")return this.loadEntityById<AbstractEntity>(id,...projection)
+        const packageName=id.split(ID_SEPARATOR)[0]
+        const owner=packageName===this.name?this:SemanticPackage.findSemanticPackage(packageName)??this
+        const artifact=await owner.predicateById(id)
+        if(!artifact)throw new RangeError("Unknown predicate "+id)
+        return artifact
     }
 
     async predicateById(pid: string): Promise<Predicate | null> {
@@ -130,15 +140,23 @@ export class SemanticPackage {
     }
 
     async createPredicate(
-        source: AbstractEntity,
+        source: SemanticArtifact,
         pDcr: PredicateDcr,
-        target: AbstractEntity,
+        target: SemanticArtifact,
         payload?: Object,
         selfKeys: Record<string, any> = {},
         tags?: (string | Tag)[]
     ): Promise<Predicate> {
         await this.ready();
-        this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName());
+        pDcr=this.ontology.pdcr(pDcr.name)
+        this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName(),source.artifactKind,target.artifactKind);
+        // Predicate references must point to a persisted relation, not an uncommitted or erased instance.
+        for(const endpoint of [source,target]){
+            if(endpoint.artifactKind==="predicate"){
+                const current=await endpoint.semanticPackage.predicateById(endpoint.id)
+                if(!current||current.typeName()!==endpoint.typeName())throw new RangeError("Unknown predicate endpoint "+endpoint.id)
+            }
+        }
         const template=this.ontology.predicates.template(pDcr);
         if (template) payload=processTemplate(template,payload ?? {},false,false,pDcr.name);
         const pCol: PredicateCollection = await this.predicateCollection(pDcr);
@@ -146,8 +164,10 @@ export class SemanticPackage {
             predicateName: pDcr.name,
             sourceId: source.id,
             sourceType: source.typeName(),
+            ...(source.artifactKind==="predicate"?{sourceKind:"predicate" as const}:{}),
             targetId: target.id,
             targetType: target.typeName(),
+            ...(target.artifactKind==="predicate"?{targetKind:"predicate" as const}:{}),
             payload: payload,
             timestamp: Date.now()
         };
@@ -177,11 +197,11 @@ export class SemanticPackage {
 
             const recordKeys = Object.keys(pred);
             Object.keys(selfKeys).forEach(k => {
-                if (recordKeys.includes(k)) throw new LoggedException(`Bad predicate self-key: ${k}`);
+                if (recordKeys.includes(k) || k === "sourceKind" || k === "targetKind") throw new LoggedException(`Bad predicate self-key: ${k}`);
                 pred[k] = selfKeys[k];
             });
 
-            async function addKeyForEntity(sideName: string, e: AbstractEntity) {
+            async function addKeyForEntity(sideName: "source"|"target", e: SemanticArtifact) {
                 const fieldNames = pDcr.keys[sideName];
                 if (!fieldNames || !fieldNames.length) return;
                 const fields = await e.getFields(...fieldNames);
@@ -194,16 +214,37 @@ export class SemanticPackage {
 
     async deletePredicate(predicate: Predicate) {
         await this.ready();
+        await this.deleteAllEntityPredicates(predicate.id)
         const pCol = await this.collectionManager.predicateCollection(predicate);
         return pCol.deleteById(predicate.id);
     }
 
+    /** Erasing an artifact also removes predicates incident on its incident predicates.
+     * Discover before deleting and visit by stable ID; old entity-only graphs work unchanged.
+     * The owning semantic package is the deletion scope, as with original entity relationships.
+     */
     async deleteAllEntityPredicates(entityId: string) {
         await this.ready();
-        const counts=[];
-        for (const [col] of await this.predicateGroups())
-            counts.push(await col.deleteByQuery({$or: [{ sourceId: entityId }, { targetId: entityId }]}));
-        return counts.length===1 ? counts[0] : counts;
+        const groups=[...await this.predicateGroups()]
+        const counts=new Map(groups.map(([col])=>[col,0]))
+        const visited=new Set([entityId]),queue=[entityId]
+        const incident:Array<{col:PredicateCollection,id:string}>=[]
+        for(let i=0;i<queue.length;i++){
+            const id=queue[i]
+            for(const [col,names] of groups){
+                const rows=await col.findSome<IPredicateRecord>({$or:[{sourceId:id},{targetId:id}],predicateName:{$in:names}})
+                for(const row of rows){
+                    const next=row._id??row.id
+                    if(!next||visited.has(next))continue
+                    visited.add(next);queue.push(next);incident.push({col,id:next})
+                }
+            }
+        }
+        for(const {col,id} of incident.reverse()){
+            if(await col.deleteById(id))counts.set(col,counts.get(col)!+1)
+        }
+        const result=[...counts.values()]
+        return result.length===1?result[0]:result
     }
 
     async findPredicates(
@@ -247,7 +288,7 @@ export class SemanticPackage {
         entityId?: string,
         opts: IFindPredicatesOptions = {},
         pagination?: IReadOptions
-    ): Promise<Predicate[] | IReadResult | AbstractEntity[]> {
+    ): Promise<Predicate[] | IReadResult | SemanticArtifact[]> {
         const self = this;
         const predicateDcr = typeof pred === "string" ? this.ontology.pdcr(pred) : pred;
         const groups=await this.predicateGroups(predicateDcr,opts.exactTypes);
@@ -256,9 +297,13 @@ export class SemanticPackage {
         const whichSelf = !incoming ? "source" : "target";
         const selfId = whichSelf + "Id";
         if (entityId) query[selfId] = entityId;
+        const peerKind=opts.peerKind??(opts.peerType&&opts.peerType!=="*"?"entity":undefined)
+        if(peerKind==="predicate")query[whichPeer+"Kind"]="predicate"
+        else if(peerKind==="entity")query.$or=[{[whichPeer+"Kind"]:"entity"},{[whichPeer+"Kind"]:null}]
         if (opts.peerType && opts.peerType !== "*")
             query[whichPeer + "Type"] = {$in: [opts.peerType].flat().flatMap(name =>
-                this.ontology.entities.family(this.ontology.edcr(name),opts.exactTypes).map(d=>d.name))};
+                peerKind==="predicate"?this.ontology.predicates.family(this.ontology.pdcr(name),opts.exactTypes).map(d=>d.name):
+                    this.ontology.entities.family(this.ontology.edcr(name),opts.exactTypes).map(d=>d.name))};
         if (opts.peerId) query[whichPeer + "Id"] = opts.peerId;
 
         const fieldProjection = ((pagination && pagination.projection) || []).concat(opts.projection || []);
@@ -298,10 +343,10 @@ export class SemanticPackage {
                     return evaluateTagQuery(itemTags, opts.tagQuery!, expand ? self.tags : undefined);
                 });
             }
-            if (opts.projection || opts.peerType) {
+            if (opts.projection || opts.peerType || opts.peerKind || pagination?.entityOnly || fieldProjection.length) {
                 for (let p of predicates) {
                     p.peerIsSource = incoming;
-                    p.peerEntity = await self.loadEntityById(p[whichPeer + "Id"], ...fieldProjection);
+                    p.peerEntity = await self.loadArtifactById(p[whichPeer + "Id"],p[whichPeer+"Kind"]??"entity",...fieldProjection);
                 }
             }
             return predicates.map(p => (pagination?.entityOnly ? p.peerEntity : new Predicate(self, p)));
@@ -309,15 +354,15 @@ export class SemanticPackage {
     }
 
     async predicatesBetween(
-        source: AbstractEntity | string,
-        target: AbstractEntity | string,
+        source: SemanticArtifact | string,
+        target: SemanticArtifact | string,
         bidirectional: boolean,
         predicateName?: string, exactTypes=false
     ): Promise<Predicate[]> {
         await this.ready();
         if (!source || !target) return [];
-        const sourceId = source["id"] || source;
-        const targetId = target["id"] || target;
+        const sourceId = typeof source==="string"?source:source.id;
+        const targetId = typeof target==="string"?target:target.id;
         const query: any = {};
         if (bidirectional) {
             query.$or = [{ sourceId, targetId }, { targetId: sourceId, sourceId: targetId }];
@@ -385,7 +430,7 @@ export class SemanticPackage {
      * @param options maxDepth, predicateTypes, direction, limit
      */
     async traverse(
-        startId: string | AbstractEntity,
+        startId: string | SemanticArtifact,
         options: {
             maxDepth?: number;
             predicateTypes?: string[];
@@ -402,56 +447,51 @@ export class SemanticPackage {
 
         const allowed=options.predicateTypes && new Set(options.predicateTypes.flatMap(name=>
             this.ontology.predicates.family(this.ontology.pdcr(name),options.exactTypes).map(d=>d.name)));
-        const visitedEntityIds = new Set<string>([rootId]);
-        const visitedPredIds = new Set<string>();
-        const entities: AbstractEntity[] = [];
-        const predicates: Predicate[] = [];
-
-        try {
-            const rootEntity = await this.loadEntityById<AbstractEntity>(rootId);
-            if (rootEntity) entities.push(rootEntity);
-        } catch {}
-
-        let currentQueue = [rootId];
-        let currentDepth = 0;
-
-        while (currentQueue.length > 0 && currentDepth < maxDepth && entities.length < limit) {
-            const nextQueue: string[] = [];
-            for (const currentId of currentQueue) {
-                const hops: Predicate[] = [];
-                if (direction === "outgoing" || direction === "both") {
-                    const out = await this.findPredicates(false, undefined, currentId);
-                    hops.push(...out);
+        const visitedArtifactIds = new Set<string>()
+        const visitedPredIds = new Set<string>()
+        const entities:AbstractEntity[]=[]
+        const predicates:Predicate[]=[]
+        const addPredicate=(predicate:Predicate)=>{
+            if(!visitedPredIds.has(predicate.id)){visitedPredIds.add(predicate.id);predicates.push(predicate)}
+        }
+        type Hop={id:string;kind:ArtifactKind}
+        let root:SemanticArtifact|undefined
+        if(typeof startId!=="string")root=startId
+        else root=await this.predicateById(rootId)??await this.loadEntityById<AbstractEntity>(rootId)
+        let queue:SemanticArtifact[]=root?[root]:[]
+        let depth=0
+        while(queue.length&&depth<=maxDepth){
+            const next:SemanticArtifact[]=[]
+            for(const artifact of queue){
+                if(visitedArtifactIds.has(artifact.id)||visitedArtifactIds.size>=limit)continue
+                visitedArtifactIds.add(artifact.id)
+                if(artifact.artifactKind==="entity")entities.push(artifact as AbstractEntity)
+                else addPredicate(artifact as Predicate)
+                if(depth===maxDepth)continue
+                const peers:Hop[]=[]
+                if(artifact.artifactKind==="predicate"){
+                    const predicate=artifact as Predicate
+                    if(direction!=="outgoing")peers.push({id:predicate.sourceId,kind:predicate.sourceKind??"entity"})
+                    if(direction!=="incoming")peers.push({id:predicate.targetId,kind:predicate.targetKind??"entity"})
                 }
-                if (direction === "incoming" || direction === "both") {
-                    const inc = await this.findPredicates(true, undefined, currentId);
-                    hops.push(...inc);
+                const hops:Predicate[]=[]
+                if(direction!=="incoming")hops.push(...await this.findPredicates(false,undefined,artifact.id))
+                if(direction!=="outgoing")hops.push(...await this.findPredicates(true,undefined,artifact.id))
+                for(const predicate of hops){
+                    if(allowed&&!allowed.has(predicate.predicateName))continue
+                    addPredicate(predicate)
+                    const outgoing=predicate.sourceId===artifact.id
+                    peers.push(outgoing?{id:predicate.targetId,kind:predicate.targetKind??"entity"}:
+                        {id:predicate.sourceId,kind:predicate.sourceKind??"entity"})
                 }
-
-                for (const pred of hops) {
-                    if (allowed && !allowed.has(pred.predicateName)) {
-                        continue;
-                    }
-                    if (!visitedPredIds.has(pred.id)) {
-                        visitedPredIds.add(pred.id);
-                        predicates.push(pred);
-                    }
-
-                    const peerId = pred.sourceId === currentId ? pred.targetId : pred.sourceId;
-                    if (!visitedEntityIds.has(peerId) && entities.length < limit) {
-                        visitedEntityIds.add(peerId);
-                        nextQueue.push(peerId);
-                        try {
-                            const peerEntity = await this.loadEntityById<AbstractEntity>(peerId);
-                            if (peerEntity) entities.push(peerEntity);
-                        } catch {}
-                    }
+                for(const peer of new Map(peers.map(peer=>[peer.id,peer])).values()){
+                    if(visitedArtifactIds.has(peer.id)||visitedArtifactIds.size+next.length>=limit)continue
+                    const item=await this.loadArtifactById(peer.id,peer.kind)
+                    if(item)next.push(item)
                 }
             }
-            currentQueue = nextQueue;
-            currentDepth++;
+            queue=next;depth++
         }
-
         return { entities, predicates };
     }
 

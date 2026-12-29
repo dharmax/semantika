@@ -2,7 +2,7 @@
 import * as events from "events";
 
 export class Mutex {
-    private queue: any;
+    private queue: events.EventEmitter;
     private locked: boolean;
     private static event = Symbol()
     constructor() {
@@ -10,7 +10,7 @@ export class Mutex {
         this.queue = new events.EventEmitter();
         this.queue.setMaxListeners(100);
     }
-    lock(fn) {
+    lock(fn:()=>void) {
         if (this.locked) {
             this.queue.once(Mutex.event, () => this.lock(fn));
         }
@@ -24,4 +24,3 @@ export class Mutex {
         this.queue.emit(Mutex.event);
     }
 }
-//# sourceMappingURL=mutex.js.map

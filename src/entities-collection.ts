@@ -1,11 +1,10 @@
 import type {SemanticPackage} from "./semantic-package.js";
-import {ArtifactCollection} from "./artifact-collection";
-import {EntityDcr} from "./descriptors";
-import {IFindOptions, IPhysicalCollection, StreamFormats} from "./storage";
-import {ID_SEPARATOR} from "./utils/constants";
-import {FindCursor as Cursor} from "mongodb";
-import {AbstractEntity} from "./abstract-entity";
-import {IReadOptions, IReadResult} from "./types";
+import {ArtifactCollection} from "./artifact-collection.js";
+import {EntityDcr} from "./descriptors.js";
+import {Cursor,IFindOptions, IPhysicalCollection, StreamFormats} from "./storage/index.js";
+import {ID_SEPARATOR} from "./utils/constants.js";
+import {AbstractEntity} from "./abstract-entity.js";
+import {IReadOptions, IReadResult} from "./types.js";
 
 export class EntityCollection extends ArtifactCollection {
 
@@ -22,24 +21,21 @@ export class EntityCollection extends ArtifactCollection {
     }
 
 
-    async findSomeStream<T>(query, options: IFindOptions, format = StreamFormats.strings): Promise<Cursor<T>> {
+    async findSomeStream<T>(query:unknown, options: IFindOptions, format = StreamFormats.strings): Promise<Cursor<T>> {
         if (format !== StreamFormats.entities)
             return this.physicalCollection.findSomeStream(query, options, format)
         // @ts-ignore
-        const cursor = await this.physicalCollection.find(...arguments)
+        const cursor = await this.physicalCollection.find(query,options)
 
-        return cursor.stream({
-            transform: rec => {
-                return options.asDto ? rec : this.semanticPackage.makeEntity(this.entityDcr, rec._id, rec)
-            }
-        })
+        const transform=(rec:Record<string,any>)=>options.asDto?rec:this.semanticPackage.makeEntity(this.entityDcr,rec._id,rec)
+        return typeof cursor.map==="function"?cursor.map(transform).stream():cursor.stream({transform})
 
     }
 
-    async findSome<T>(query, options: IFindOptions = {}): Promise<T[]> {
+    async findSome<T>(query:unknown, options: IFindOptions = {}): Promise<T[]> {
 
         // @ts-ignore
-        const arrayP = await super.findSome(...arguments)
+        const arrayP = await super.findSome<Record<string,any>>(query,options)
 
         let result = options.asDto ? arrayP : arrayP.map(rec => this.semanticPackage.makeEntity(this.entityDcr, rec['_id'], rec))
 
@@ -63,7 +59,7 @@ export class EntityCollection extends ArtifactCollection {
         return result
     }
 
-    async findOne<T extends AbstractEntity>(query, projection?: string[]): Promise<T> {
+    async findOne<T extends AbstractEntity>(query:unknown, projection?: string[]): Promise<T> {
         const record = await super.findOne(query, projection);
         if (!record)
             return null
@@ -73,7 +69,7 @@ export class EntityCollection extends ArtifactCollection {
         return result as T
     }
 
-    async* findGenerator(query, options: IFindOptions = {}): AsyncGenerator<AbstractEntity | Object> {
+    async* findGenerator(query:unknown, options: IFindOptions = {}): AsyncGenerator<AbstractEntity | Object> {
         const cursor = await this.physicalCollection.find(query, options)
         while (await cursor.hasNext()) {
             const record = await cursor.next()

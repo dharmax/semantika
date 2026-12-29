@@ -1,6 +1,9 @@
 import {SemanticPackage} from "./semantic-package.js";
 import type {Tag, TagTaxonomy} from "./tag.js";
 import {evaluateTagQuery, type TagQueryExpression} from "./tag-query.js";
+import type {Predicate} from "./predicate.js";
+import type {PredicateDcr} from "./descriptors.js";
+import type {IFindPredicatesOptions,IReadOptions,IReadResult} from "./types.js";
 import type {ICollection} from "./storage/storage.js";
 
 /**
@@ -88,6 +91,8 @@ export function transitionTags(taxonomy: TagTaxonomy, existing: string[], incomi
     return result;
 }
 
+export type ArtifactKind = "entity" | "predicate";
+
 export abstract class SemanticArtifact {
     declare private readonly owningPackage: SemanticPackage;
 
@@ -104,6 +109,30 @@ export abstract class SemanticArtifact {
     }
 
     abstract getCollection(): Promise<ICollection>;
+    abstract get artifactKind(): ArtifactKind;
+    abstract typeName(): string;
+    abstract getFields(...fields:string[]):Promise<Record<string,any>>;
+
+    get p() {
+        return {i:this.incomingPreds.bind(this),ip:this.incomingPredsPaging.bind(this),
+            o:this.outgoingPreds.bind(this),op:this.outgoingPredsPaging.bind(this)};
+    }
+
+    outgoingPreds(predicate?:string|PredicateDcr,opts:IFindPredicatesOptions={}):Promise<Predicate[]> {
+        return this.semanticPackage.findPredicates(false,predicate,this.id,opts);
+    }
+
+    incomingPreds(predicate?:string|PredicateDcr,opts:IFindPredicatesOptions={}):Promise<Predicate[]> {
+        return this.semanticPackage.findPredicates(true,predicate,this.id,opts);
+    }
+
+    outgoingPredsPaging(predicate:string|PredicateDcr,opts:IFindPredicatesOptions={},pagination:IReadOptions):Promise<IReadResult>{
+        return this.semanticPackage.pagePredicates(false,predicate,this.id,opts,pagination);
+    }
+
+    incomingPredsPaging(predicate:string|PredicateDcr,opts:IFindPredicatesOptions={},pagination:IReadOptions):Promise<IReadResult>{
+        return this.semanticPackage.pagePredicates(true,predicate,this.id,opts,pagination);
+    }
 
     get tags(): Set<string> {
         return new Set(this._tags || []);

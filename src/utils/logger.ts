@@ -7,10 +7,10 @@ export function registerLogger(_logger: ILogger): void {
 }
 
 interface ILogger {
-    warn
-    error
-    log
-    info
+    warn(...args:unknown[]):void
+    error(...args:unknown[]):void
+    log(...args:unknown[]):void
+    info(...args:unknown[]):void
 }
 
 export let logger: ILogger = console

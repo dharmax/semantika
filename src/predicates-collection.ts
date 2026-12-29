@@ -1,9 +1,9 @@
 /** Responsibility: Own predicate collection identity and readiness of its default indexes. Scope: Backend-independent predicate storage facade. */
-import {AbstractEntity} from "./abstract-entity";
-import {ArtifactCollection} from "./artifact-collection";
-import {SemanticPackage} from "./semantic-package";
-import {IPhysicalCollection} from "./storage";
-import {ID_SEPARATOR} from "./utils/constants";
+import type {ArtifactKind,SemanticArtifact} from "./semantic-artifact.js";
+import {ArtifactCollection} from "./artifact-collection.js";
+import {SemanticPackage} from "./semantic-package.js";
+import {IPhysicalCollection} from "./storage/index.js";
+import {ID_SEPARATOR} from "./utils/constants.js";
 
 export class PredicateCollection extends ArtifactCollection {
     private readonly initialIndexes: Promise<void>;
@@ -29,13 +29,15 @@ export interface IPredicateRecord {
     predicateName: string
     sourceId: string
     sourceType: string
+    sourceKind?:ArtifactKind
     targetId: string
     targetType: string
+    targetKind?:ArtifactKind
     payload: any
     _id?: string
-    _created?
+    _created?:Date|number|string
     _tags?: string[]
-    peerEntity?: AbstractEntity
+    peerEntity?: SemanticArtifact
     peerIsSource?: boolean
 
     [peerKey: string]: any

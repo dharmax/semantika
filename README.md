@@ -1,8 +1,8 @@
 # 🌐 Semantika (`@dharmax/semantika`)
 ### *The Friendly, Multi-Model Semantic Graph Layer for Modern Apps & AI Agents*
 
-[![npm version](https://img.shields.io/badge/npm-v0.8.0-blue.svg)](https://www.npmjs.com/package/@dharmax/semantika)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
+[![npm version](https://img.shields.io/npm/v/@dharmax/semantika)](https://www.npmjs.com/package/@dharmax/semantika)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7.x-blue.svg)](https://www.typescriptlang.org/)
 [![Zero Bloat](https://img.shields.io/badge/Architecture-Zero%20Bloat%20%2F%20KISS-brightgreen.svg)]()
 [![Runtime](https://img.shields.io/badge/Runtime-Node.js%20%7C%20Bun-orange.svg)]()
 [![Storage](https://img.shields.io/badge/Storage-SQLite%20%7C%20Postgres%20%7C%20MongoDB-green.svg)]()
@@ -12,20 +12,23 @@
 
 ## 📦 Installation & Driver Matrix
 
-Semantika core is **ultra-lightweight** with zero runtime database dependencies. SQLite drivers are built directly into modern Node and Bun runtimes.
+SQLite requires no external database driver on Bun or Node 22+ with node:sqlite. Install MongoDB or PostgreSQL drivers only for the backend you use. npm install is also supported; Bun is the development and test runtime.
 
 ```bash
 # Core (Includes embedded SQLite with zero external database dependencies)
-npm install @dharmax/semantika
+bun add @dharmax/semantika
 
 # Optional: Add PostgreSQL driver if using PostgresStore
-npm install pg
+bun add pg
 
 # Optional: Add MongoDB driver if using MongoStore
-npm install mongodb
+bun add mongodb
 
-# Optional: Add Joi if using Joi schema templates
-npm install joi
+# Recommended schema validation
+bun add zod
+
+# Existing Joi schemas remain supported
+bun add joi
 ```
 
 ---
@@ -42,26 +45,26 @@ import {
     EntityDcr, 
     PredicateDcr 
 } from '@dharmax/semantika';
-import * as joi from 'joi';
+import {z} from 'zod';
 
 // 1. Define Entity Schemas
 class Developer extends AbstractEntity {
     static template = {
-        name: joi.string().required(),
-        skill: joi.string().default('Fullstack')
+        name: z.string().min(1),
+        skill: z.string().default('Fullstack')
     };
     static readonly dcr = new EntityDcr(Developer, Developer.template);
 }
 
 class Project extends AbstractEntity {
     static template = {
-        title: joi.string().required()
+        title: z.string().min(1)
     };
     static readonly dcr = new EntityDcr(Project, Project.template);
 }
 
 // 2. Define Predicates (Edges with mirrored target fields)
-const maintains = new PredicateDcr('maintains', [], { target: ['title'] }, { role: joi.string() });
+const maintains = new PredicateDcr('maintains', [], { target: ['title'] }, { role: z.string().optional() });
 
 // 3. Initialize Package with In-Memory or File-Backed SQLite
 const storage = new SqliteStore(':memory:'); // or new SqliteStore('./graph.db')
@@ -223,7 +226,7 @@ const schema = sp.ontology.exportSchema();
 console.log(JSON.stringify(schema, null, 2));
 ```
 
-Inject `sp.ontology.toJSON()` directly into system prompts so LLMs generate 100% schema-conformant entity types and predicate relations without hallucination.
+Include `sp.ontology.toJSON()` in prompts to describe available types and relations. Validate generated writes against the ontology; a prompt is not a validation guarantee.
 
 ### 2. Graph-RAG Subgraph Context Injection
 ```ts
@@ -301,3 +304,39 @@ Declare entity parents through `child.parents.push(parent)`. For a predicate, in
 - Before upgrading, check for payloads with undeclared fields and types whose explicit names differ from their class names. The default physical collection now follows the descriptor name. For an existing nonshared table set the original collectionName explicitly before opening the package. Distinct entity types require distinct storage collections.
 
 Run `bun test tests/inheritance.spec.ts` for a SQLite example with two diamond hierarchies.
+
+## First-class predicate endpoints
+
+A claim, relationship or observation can itself be the subject or object of another relationship. Predicates are artifacts, not merely links between entities. For example, a source supports an assertion, and a later assertion contradicts that assertion.
+
+```ts
+const supports = new PredicateDcr('supports', [], undefined, undefined, {
+    sourceTypes: ['Developer'],
+    targetPredicateTypes: ['maintains']
+});
+// Include supports in predicateDcrs when constructing the package.
+const evidence = await sp.createPredicate(dev, supports, edge, {});
+const assertion = await evidence.getTarget<Predicate>();
+const supporters = await assertion.incomingPreds(supports);
+const assertions = await dev.outgoingPreds(supports, {
+    peerKind: 'predicate', peerType: 'maintains', projection: ['payload']
+});
+console.log(assertions[0]?.peerArtifact?.id);
+```
+
+Import `Predicate` alongside the classes above. Both endpoints may be predicates; use `sourcePredicateTypes` and `targetPredicateTypes` to constrain them. Entity constraints (`sourceTypes` / `targetTypes`) and predicate constraints on the same side act as alternatives by artifact kind; inherited restrictions still all apply. No endpoint restriction permits either kind. `sourceKind` and `targetKind` distinguish predicate endpoints from entities, including types with identical names. Old records without these fields remain entity endpoints; no data migration is required. Without an explicit `peerKind`, legacy `peerType` filters use entity types. Use `peerArtifact` or parameterized endpoint getters for mixed graphs; `peer` retains its legacy entity type.
+
+Traversal accepts an entity or predicate as its starting artifact and returns the existing entities/predicates result shape. Erasing an artifact cascades through relationships referencing that artifact, including relationships referencing its incident predicates. This operates within the owning package; it is not a cross-package transactional graph deletion.
+
+## Development
+
+```sh
+bun install --frozen-lockfile
+bun run typecheck
+bun run build
+bun test
+# Run Mongo-backed stories with a disposable local Mongo server:
+SEMANTIKA_TEST_MONGO=mongodb://127.0.0.1:27017 bun test
+```
+
+Zod 3/4 and existing Joi 17/18 fields are accepted through synchronous structural validation. Defaults and transforms run on creation; updates validate supplied fields. Async schema refinements are not supported. See [architecture and remaining work](docs/ROADMAP.md) for maintenance boundaries.

@@ -1,20 +1,24 @@
-import {SemanticPackage} from "./semantic-package";
-import {processTemplate} from "./utils/template-processor";
-import {ProjectionItem, ProjectionPredicateItem} from "./projection";
-import {StandardFields} from "./storage";
-import {IFindPredicatesOptions, IReadOptions, IReadResult} from "./types";
-import {EntityDcr, PredicateDcr} from "./descriptors";
-import {logger} from "./utils/logger";
-import {LoggedException} from './utils/logged-exception';
-import {Predicate} from "./predicate";
-import {SemanticArtifact} from "./semantic-artifact";
+import {SemanticPackage} from "./semantic-package.js";
+import {processTemplate} from "./utils/template-processor.js";
+import {ProjectionItem, ProjectionPredicateItem} from "./projection.js";
+import {StandardFields} from "./storage/index.js";
+import {EntityDcr} from "./descriptors.js";
+import {logger} from "./utils/logger.js";
+import {LoggedException} from './utils/logged-exception.js';
+import {Predicate} from "./predicate.js";
+import {SemanticArtifact} from "./semantic-artifact.js";
 
 export abstract class AbstractEntity extends SemanticArtifact {
+    // User fields are defined by the runtime ontology, not a fixed class interface.
+    [field:string]:any
+    declare readonly dcr?:EntityDcr
+
+    get artifactKind(){return "entity" as const}
 
     private _version: number
     private _parent: AbstractEntity | string | undefined;
 
-    constructor( semanticPackage: SemanticPackage, id) {
+    constructor( semanticPackage: SemanticPackage, id:string) {
         super( semanticPackage, id )
     }
 
@@ -106,7 +110,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
             }
         }
         await this.populate(...missingFields)
-        return fields.reduce((a, f) => {
+        return fields.reduce<Record<string,any>>((a, f) => {
             a[f] = this[f]
             return a
         }, {})
@@ -190,59 +194,6 @@ export abstract class AbstractEntity extends SemanticArtifact {
     }
 
     /**
-     * Convenient method for shorter reference to query methods
-     */
-    get p() {
-        const self = this
-        return {
-            i: self.incomingPreds.bind(this),
-            ip: self.incomingPredsPaging.bind(this),
-            o: self.outgoingPreds.bind(this),
-            op: self.outgoingPredsPaging.bind(this)
-        }
-    }
-
-    /**
-     * return the outgoing connections of the given type. Could also include the peer, if that's asked for. Predicate
-     * hierarchy is taken into account.
-     * @param predicate the predicate name or dcr
-     * @param opts query options, including enrichment information
-     */
-    async outgoingPreds(predicate: string | PredicateDcr, opts: IFindPredicatesOptions = {}): Promise<Predicate[]> {
-        return this.semanticPackage.findPredicates(false, predicate, this.id, opts)
-    }
-
-    /**
-     * return the incoming  connections of the given type. Could also include the peer, if that's asked for.
-     * Predicate hierarchy is taken into account.
-     * @param predicate the predicate name or dcr
-     * @param opts query options, including enrichment information
-     */
-    async incomingPreds(predicate: string | PredicateDcr, opts: IFindPredicatesOptions = {}): Promise<Predicate[]> {
-        return this.semanticPackage.findPredicates(true, predicate, this.id, opts)
-    }
-
-    /**
-     * Like outgoingPreds but with pagination
-     * @param predicate
-     * @param opts
-     * @param pagination pagination parameters
-     */
-    async outgoingPredsPaging(predicate: string | PredicateDcr, opts: IFindPredicatesOptions = {}, pagination: IReadOptions): Promise<IReadResult> {
-        return this.semanticPackage.pagePredicates(false, predicate, this.id, opts, pagination)
-    }
-
-    /**
-     * Like incomingPreds but with pagination
-     * @param predicate
-     * @param opts
-     * @param pagination pagination parameters
-     */
-    async incomingPredsPaging(predicate: string | PredicateDcr, opts: IFindPredicatesOptions = {}, pagination: IReadOptions): Promise<IReadResult> {
-        return this.semanticPackage.pagePredicates(true, predicate, this.id, opts, pagination)
-    }
-
-    /**
      * @return the parent entity if there is one
      */
     async getParent<T extends AbstractEntity>(): Promise<T> {
@@ -259,15 +210,15 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * @param childVal - inner use only
      */
 
-    async getFieldRecursive(fieldName: string, accumulate = false, childVal = {}) {
+    async getFieldRecursive(fieldName:string,accumulate=false,childVal:Record<string,unknown>={}):Promise<any> {
         let val = await this.getField(fieldName)
         const parent = await this.getParent();
         if (accumulate) {
-            val = Object.assign(val, childVal)
-            return parent ? await parent.getFieldRecursive(fieldName, accumulate, val) : val
+            const combined:Record<string,unknown>=Object.assign({},val??{},childVal)
+            return parent ? await parent.getFieldRecursive(fieldName, accumulate, combined) : combined
 
         } else {
-            if (val)
+            if (val!==null&&val!==undefined)
                 return val
 
             return parent ? await parent.getFieldRecursive(fieldName, accumulate) : undefined
@@ -281,7 +232,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
         if (!parent)
             return []
         // @ts-ignore
-        return [parent, ...(await this.parent.getAllAncestors())]
+        return [parent, ...(await parent.getAllAncestors())] as T[]
     }
 
     /**
@@ -305,12 +256,12 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * @param _iDepth
      * @param _oDepth
      */
-    async drill(_iDepth, _oDepth) {
+    async drill(_iDepth:number, _oDepth:number) {
 
         await this.fullDto()
         return populateConnections(this, _iDepth, _oDepth)
 
-        async function populateConnections(entity: AbstractEntity, iDepth, oDepth) {
+        async function populateConnections(entity: AbstractEntity, iDepth:number, oDepth:number):Promise<AbstractEntity> {
             if (iDepth) {
                 const predicates: Predicate[] = await entity.incomingPreds(undefined, {peerType: '*'})
                 for (const p of predicates)

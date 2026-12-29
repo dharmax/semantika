@@ -1,3 +1,4 @@
+import {createRequire} from "node:module";
 import {AbstractStorage, ICollection, IPhysicalCollection, StorageSession} from "../storage.js";
 import {EntityDcr} from "../../descriptors.js";
 import {SqliteBasicCollection} from "./sqlite-basic-collection.js";
@@ -11,6 +12,8 @@ type SqliteBatchChange = {
     expectedVersion: number | null;
     record?: Record<string, unknown> | null;
 };
+
+const require = createRequire(import.meta.url);
 
 export class SqliteStore extends AbstractStorage {
     public db: any;
@@ -30,7 +33,6 @@ export class SqliteStore extends AbstractStorage {
     private initDatabase(dbPath: string) {
         // 1. Try bun:sqlite
         try {
-            // @ts-ignore
             const { Database } = require("bun:sqlite");
             if (Database) {
                 this.db = new Database(dbPath);
@@ -43,7 +45,6 @@ export class SqliteStore extends AbstractStorage {
 
         // 2. Try node:sqlite (Node.js 22+)
         try {
-            // @ts-ignore
             const { DatabaseSync } = require("node:sqlite");
             if (DatabaseSync) {
                 this.db = new DatabaseSync(dbPath);
@@ -56,7 +57,6 @@ export class SqliteStore extends AbstractStorage {
 
         // 3. Try better-sqlite3
         try {
-            // @ts-ignore
             const Database = require("better-sqlite3");
             if (Database) {
                 this.db = new Database(dbPath);

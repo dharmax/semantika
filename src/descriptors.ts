@@ -68,6 +68,12 @@ export class EntityDcr extends SemanticPartDescriptor {
  * Predicate descriptor denotes the type of the descriptor and it's supposed to have a semantically meaningful name to
  * the relevant business logic.
  */
+export interface PredicateRules {
+    sourceTypes?:string[]; targetTypes?:string[];
+    sourcePredicateTypes?:string[]; targetPredicateTypes?:string[];
+    [rule:string]:unknown;
+}
+
 export class PredicateDcr extends SemanticPartDescriptor {
     get parents() {
         // @ts-ignore
@@ -86,7 +92,7 @@ export class PredicateDcr extends SemanticPartDescriptor {
         public children: PredicateDcr[] = [],
         readonly keys?: { source?: string[]; target?: string[]; self?: string[] },
         readonly payload?: EntityTemplate,
-        public rules?: any
+        public rules?: PredicateRules
     ) {
         super();
     }
@@ -98,6 +104,7 @@ export class PredicateDcr extends SemanticPartDescriptor {
             children: this.children ? this.children.map(c => c.name) : [],
             parents: this.parents ? this.parents.map(p => p.name) : [],
             keys: this.keys,
+            ...(this.rules?{rules:this.rules}:{}),
             payloadFields: this.payload ? Object.keys(this.payload) : []
         };
     }

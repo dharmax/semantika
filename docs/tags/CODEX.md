@@ -418,7 +418,7 @@ Do not leave examples for deprecated behavior presented as canonical.
 
 Update `docs/tags/DESIGN.md` / `PLAN.md` only if implementation evidence forced a genuine design correction.
 
-Update `kanban.md` ticket state accurately.
+Update the relevant maintenance status in `docs/ROADMAP.md` accurately.
 
 ---
 

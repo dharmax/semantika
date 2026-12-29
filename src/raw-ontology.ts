@@ -1,4 +1,4 @@
-import {EntityDcr, PredicateDcr} from "./descriptors";
+import {EntityDcr, PredicateDcr} from "./descriptors.js";
 
 export interface IRawOntology {
     entityDcrs: EntityDcr[];

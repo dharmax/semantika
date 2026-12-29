@@ -42,15 +42,13 @@ export class MongoBasicCollection implements IPhysicalCollection, ICollection {
         }, {
             $set: fields
         })
-        const success = result.modifiedCount === 1
-        if (success)
-            return true
+        return result.modifiedCount === 1
     }
 
     async updateDocument(_id: string, fields: Object, version?: number, rawOperations: Object = {}) {
         const result = await this.collection.updateOne({
             _id: _id as any,
-            _version: (version || fields["_version"]) as any
+            _version: (version ?? (fields as Record<string,unknown>)["_version"]) as any
         }, {
             $set: {...fields, _lastUpdate: new Date()},
             $inc: {_version: 1} as any,
@@ -117,9 +115,7 @@ export class MongoBasicCollection implements IPhysicalCollection, ICollection {
             case StreamFormats.records:
                 return cursor.stream() as any
             case StreamFormats.strings:
-                return cursor.stream({
-                    transform: (rec: any) => JSON.stringify(rec) as any
-                }) as any
+                return cursor.map(rec=>JSON.stringify(rec)).stream() as any
             default:
                 throw new Error('Stream formant not supported')
         }

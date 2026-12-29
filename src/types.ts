@@ -1,4 +1,5 @@
 
+import type {ArtifactKind} from "./semantic-artifact.js";
 import type {TagQueryExpression} from "./tag-query.js";
 
 export interface IReadOptions {
@@ -42,6 +43,8 @@ export interface IFindPredicatesOptions {
     peerId?: string,
     /** filter by peer type*/
     peerType?: string | string[],
+    /** Distinguish entity from predicate endpoints, including colliding descriptor names. Legacy type filters select entities. */
+    peerKind?:ArtifactKind,
     /** if specified, read the peer fields specified here and put them under the "peer" member*/
     projection?: string[],
     /** if true return the entities as DTOs, otherwise as entity objects */

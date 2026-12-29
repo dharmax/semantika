@@ -79,6 +79,8 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
         const isCore = ["_id", "_version", "_created", "_lastUpdate"].includes(key);
         const colExpr = isCore ? `"${key}"` : `data->>'${key}'`;
 
+        if(val===null)return `${colExpr} IS NULL`; // Mongo null also matches a missing field.
+
         if (val && typeof val === "object" && "$in" in val && Array.isArray(val.$in)) {
             if (val.$in.length === 0) return "1 = 0";
             const placeholders = val.$in.map((item: any) => {

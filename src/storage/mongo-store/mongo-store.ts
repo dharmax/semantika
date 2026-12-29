@@ -1,9 +1,12 @@
+import {createRequire} from "node:module";
 import {AbstractStorage, ICollection, IPhysicalCollection, StorageSession} from "../storage.js";
 import {EntityDcr} from "../../descriptors.js";
 import {MongoBasicCollection} from "./mongo-basic-collection.js";
 import {SemanticPackage} from "../../semantic-package.js";
 import {EntityCollection} from "../../entities-collection.js";
 import {PredicateCollection} from "../../predicates-collection.js";
+
+const require = createRequire(import.meta.url);
 
 export class MongoStore extends AbstractStorage {
     private collections = {};
@@ -13,8 +16,7 @@ export class MongoStore extends AbstractStorage {
         super();
         if (typeof uriOrClient === "string") {
             try {
-                // @ts-ignore
-                const { MongoClient } = require("mongodb");
+                    const { MongoClient } = require("mongodb");
                 this.dbClient = new MongoClient(uriOrClient);
             } catch {
                 throw new Error("MongoDB driver not found. Please install 'mongodb' to use MongoStore: `npm install mongodb`");
