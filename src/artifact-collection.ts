@@ -85,7 +85,7 @@ export abstract class ArtifactCollection implements ICollection {
             if (customQuery)
                 query = Object.assign(customQuery, query)
         } else
-            query = customQuery
+            query = customQuery ?? undefined
 
         return this.physicalCollection.load(opt, query)
     }

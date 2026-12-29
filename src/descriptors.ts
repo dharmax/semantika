@@ -10,11 +10,11 @@ import {EntityCollection} from "./entities-collection.js";
  * where the rules of inheritance also apply.
  */
 export abstract class SemanticPartDescriptor {
-    protected semanticPackageName: string;
+    protected semanticPackageName!: string;
     _parents: SemanticPartDescriptor[] = [];
 
     // an optionally alternative collection name. By default, the name is automatically determined according to the type
-    collectionName: string;
+    collectionName!: string;
 
     get semanticPackage() {
         return SemanticPackage.findSemanticPackage(this.semanticPackageName);
@@ -35,7 +35,7 @@ export class EntityDcr extends SemanticPartDescriptor {
     /**
      * optional special initializer for the associated collection. You can add special indexes there, for example
      */
-    initializer: (col: EntityCollection) => void;
+    initializer!: (col: EntityCollection) => void;
 
     /**
      * @param clazz the JS class that represents the entity type

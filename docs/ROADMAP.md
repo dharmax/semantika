@@ -11,7 +11,7 @@
 The existing [tag design](tags/DESIGN.md) and [storage transaction plan](../plans/storage-sessions-transactions.md) retain detailed decisions. The tags registry, taxonomy search, embedding lifecycle, exclusivity and synonyms have implementation and actor tests. Old generated health tables and empty ticket files did not reflect the product.
 
 ## Next work
-- Improve nullable return contracts with downstream compatibility review; current TypeScript build intentionally retains legacy nullability conventions.
-- Qualify PostgreSQL and older supported MongoDB/Joi versions with real persistence suites. Expand the endpoint lifecycle scenarios for inherited and cross-package relationships.
+- Strict null and property-initialization checks now pass. Keep legacy nullable runtime results in existing public signatures; accurately nullable signatures require a later explicit compatibility decision.
+- Qualified PostgreSQL 17.12 (real server, pg 8), Mongo drivers 6, 7, 8, Joi 17/18 and Zod 3/4 on real storage. Inherited mixed endpoint and same-name namespaces now have integration coverage. Expand cross-package and unsupported backend query/transaction scenarios; qualification is not full backend feature parity.
 - Complete transaction semantics for graph-wide mutations; do not imply cross-package atomicity.
 - Maintain the smallest possible driver-neutral core and run user-story acceptance tests against actual storage.

@@ -71,14 +71,13 @@ export class MongoBasicCollection implements IPhysicalCollection, ICollection {
 
     async find(query: any, options: IFindOptions = {}): Promise<Cursor> {
         const cursor = this.collection.find(query || {})
-        options.projection && options.projection.push('_id', '_version')
         options.sort && cursor.sort(options.sort as any)
         if (options.limit) {
             cursor.limit(options.limit)
             if (options.batchSize) cursor.batchSize(options.batchSize)
         }
         options.from && cursor.skip(options.from)
-        arrayToProjection(options.projection, cursor as any)
+        if(options.projection)arrayToProjection([...options.projection,'_id','_version'], cursor as any)
 
         return cursor as any
     }

@@ -28,7 +28,7 @@ function validator(entry:unknown):((input:unknown)=>Validation)|undefined{
 /** A field can be a synchronous schema, a literal default, a computed default, or unvalidated (null/undefined). */
 export type EntityTemplate=Record<string,unknown>
 
-export function processTemplate(template:EntityTemplate,givenFields:Object,superSetAllowed:boolean,strict:boolean,
+export function processTemplate(template:EntityTemplate|undefined,givenFields:Object,superSetAllowed:boolean,strict:boolean,
     entityType:string,update=false){
     if(!template)return givenFields
     const fields:Record<string,unknown>={}

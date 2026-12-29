@@ -9,6 +9,10 @@
 
 **Semantika** is a lightweight, zero-bloat semantic graph abstraction layer in TypeScript. It bridges the gap between relational/document databases (SQLite, PostgreSQL JSONB, MongoDB) and knowledge graphs—giving you **typed graph nodes (`AbstractEntity`)**, **first-class semantic edges (`Predicate`)**, **hierarchical ontology inheritance**, **peer-key query optimization**, and **schema validation** without the operational complexity or cost of dedicated graph databases (Neo4j, ArangoDB).
 
+**1.0.1** — First-class relations between entities and predicates (including inherited mixed endpoint rules), strict TypeScript compilation, non-mutating reusable Mongo projections, and awaited PostgreSQL predicate indexes with safe literal field and table expressions. Existing null-on-missing runtime behavior remains compatible: `findOne`, `loadEntity`, `populate`, and optimistic-update failure paths may return `null` where the original generic declarations intentionally remain unchanged. Check those results before dereferencing, including from strict TypeScript consumers.
+
+Qualification uses real SQLite, MongoDB 7 with drivers 6/7/8 (and Joi 17/18, Zod 3/4), and PostgreSQL 17.12/pg 8; the numerical validation, endpoint identity/cascade, and actual PostgreSQL duplicate-index recovery tests are not a claim of feature parity. PostgreSQL full-text search and graph-wide transactional semantics remain explicitly limited.
+
 
 ## 📦 Installation & Driver Matrix
 

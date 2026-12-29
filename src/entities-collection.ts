@@ -1,3 +1,4 @@
+import {legacyNull} from "./utils/legacy-null.js";
 import type {SemanticPackage} from "./semantic-package.js";
 import {ArtifactCollection} from "./artifact-collection.js";
 import {EntityDcr} from "./descriptors.js";
@@ -48,7 +49,7 @@ export class EntityCollection extends ArtifactCollection {
     async findById<T extends AbstractEntity | Object>(_id: string, projection?: string[]): Promise<T> {
         const record = await this.physicalCollection.findById(_id, projection)
         if (!record)
-            return null
+            return legacyNull<T>()
         // @ts-ignore
         return <T>this.semanticPackage.makeEntity(this.entityDcr, record._id, record)
     }
@@ -62,7 +63,7 @@ export class EntityCollection extends ArtifactCollection {
     async findOne<T extends AbstractEntity>(query:unknown, projection?: string[]): Promise<T> {
         const record = await super.findOne(query, projection);
         if (!record)
-            return null
+            return legacyNull<T>()
 
         let result:T = this.semanticPackage.makeEntity(this.entityDcr, record['_id'], record)
 

@@ -175,7 +175,7 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
     }
 
     async *findGenerator(query: any, options: IFindOptions = {}): AsyncGenerator<Object> {
-        const items = await this.findSome(query, options);
+        const items = await this.findSome<Object>(query, options);
         for (const item of items) yield item;
     }
 

@@ -1,3 +1,4 @@
+import {legacyNull} from "./utils/legacy-null.js";
 /** Responsibility: Compose semantic package, ontology and concrete entity/predicate collections. Scope: Public semantic graph operations and collection readiness. */
 import {RawOntology} from "./raw-ontology.js";
 import {AbstractEntity} from "./abstract-entity.js";
@@ -62,7 +63,7 @@ export class SemanticPackage {
      */
     makeEntity<T extends AbstractEntity>(eDcr?: EntityDcr, id?: string, record?: any): T {
         id = id || (record?._id || record?.id);
-        if (!id) return null;
+        if (!id) return legacyNull<T>();
         const idSegments = id.split(ID_SEPARATOR);
         if (!eDcr) {
             if (!id) throw new Error("Need at least a fully qualified ID");
@@ -202,7 +203,7 @@ export class SemanticPackage {
             });
 
             async function addKeyForEntity(sideName: "source"|"target", e: SemanticArtifact) {
-                const fieldNames = pDcr.keys[sideName];
+                const fieldNames = pDcr.keys?.[sideName];
                 if (!fieldNames || !fieldNames.length) return;
                 const fields = await e.getFields(...fieldNames);
                 Object.entries(fields).forEach(([f, v]) => {
@@ -254,7 +255,7 @@ export class SemanticPackage {
         opts: IFindPredicatesOptions = {}
     ): Promise<Predicate[]> {
         await this.ready();
-        return <Promise<Predicate[]>>this.loadPredicates(incoming, predicate, entityId, opts, null);
+        return <Promise<Predicate[]>>this.loadPredicates(incoming, predicate, entityId, opts, undefined);
     }
 
     async pagePredicates(
@@ -565,7 +566,7 @@ class CollectionManager {
         );
     }
 
-    basicCollection(name: string, initFunc: (col: ICollection) => void): Promise<ICollection> {
+    basicCollection(name: string, initFunc?: (col: ICollection) => void): Promise<ICollection> {
         const collectionName = this.semanticPackage.name + ID_SEPARATOR + name;
         return this.collectionForName(collectionName, false, c => this.storage.makeBasicCollection(c, initFunc));
     }

@@ -13,13 +13,13 @@ import {SemanticArtifact,type ArtifactKind} from "./semantic-artifact.js";
  */
 export class Predicate extends SemanticArtifact implements IPredicateRecord {
 
-    private _version: number
-    predicateName: string
-    sourceId: string
-    sourceType: string
+    private _version!: number
+    predicateName!: string
+    sourceId!: string
+    sourceType!: string
     sourceKind?:ArtifactKind
-    targetId: string
-    targetType: string
+    targetId!: string
+    targetType!: string
     targetKind?:ArtifactKind
     payload: any
 

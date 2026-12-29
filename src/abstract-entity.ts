@@ -1,3 +1,4 @@
+import {legacyNull} from "./utils/legacy-null.js";
 import {SemanticPackage} from "./semantic-package.js";
 import {processTemplate} from "./utils/template-processor.js";
 import {ProjectionItem, ProjectionPredicateItem} from "./projection.js";
@@ -15,7 +16,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
 
     get artifactKind(){return "entity" as const}
 
-    private _version: number
+    private _version!: number
     private _parent: AbstractEntity | string | undefined;
 
     constructor( semanticPackage: SemanticPackage, id:string) {
@@ -82,7 +83,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
             // @ts-ignore
             return this
         }
-        return null
+        return legacyNull<T>()
     }
 
     /**
@@ -129,7 +130,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * populate all the fields defined in the template
      */
     populateAll<T extends AbstractEntity>(): Promise<T> {
-        return this.populate(...Object.keys(this.semanticPackage.ontology.entities.template(this.descriptor)))
+        return this.populate(...Object.keys(this.semanticPackage.ontology.entities.template(this.descriptor) ?? {}))
     }
 
     /**
@@ -139,7 +140,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
      * @param options optional options :)
      */
     async fullDto<T>(options?: unknown): Promise<T> {
-        const data = await this.getFields(...Object.keys(this.semanticPackage.ontology.entities.template(this.descriptor)), '_created', '_lastUpdate')
+        const data = await this.getFields(...Object.keys(this.semanticPackage.ontology.entities.template(this.descriptor) ?? {}), '_created', '_lastUpdate')
         data.id = this.id
         data._entityType = this.typeName()
         return data as T;
@@ -157,7 +158,7 @@ export abstract class AbstractEntity extends SemanticArtifact {
 
         const fields = await col.findById(this.id, fieldsProjection && fieldsProjection.length && fieldsProjection || undefined)
         if (!fields)
-            return null
+            return legacyNull<E>()
         Object.assign(this, fields)
         if ((fields as any)._tags && Array.isArray((fields as any)._tags)) {
             this._tags = [...(fields as any)._tags];

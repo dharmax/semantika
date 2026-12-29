@@ -1,3 +1,4 @@
+import {identifier} from "./sql-expressions.js";
 import {createRequire} from "node:module";
 import {AbstractStorage, ICollection, IPhysicalCollection, StorageSession} from "../storage.js";
 import {EntityDcr} from "../../descriptors.js";
@@ -17,7 +18,7 @@ export class PostgresStore extends AbstractStorage {
             this.pool = configOrPool;
         } else {
             try {
-                    const { Pool } = require("pg");
+                const { Pool } = require("pg");
                 this.pool = new Pool(configOrPool);
             } catch {
                 throw new Error("PostgreSQL driver not found. Please install 'pg' to use PostgresStore: `npm install pg`");
@@ -55,7 +56,7 @@ export class PostgresStore extends AbstractStorage {
 
     async getPhysicalCollection(name: string): Promise<IPhysicalCollection> {
         await this.pool.query(`
-            CREATE TABLE IF NOT EXISTS "${name}" (
+            CREATE TABLE IF NOT EXISTS ${identifier(name)} (
                 _id TEXT PRIMARY KEY,
                 _version INT NOT NULL DEFAULT 1,
                 _created TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

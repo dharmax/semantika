@@ -1,3 +1,4 @@
+import {fieldExpression,identifier} from "./sql-expressions.js";
 import {generate} from "short-uuid";
 import {DuplicateKeyError, ICollection, IFindOptions, IPhysicalCollection, StreamFormats} from "../storage.js";
 import {IReadOptions, IReadResult} from "../../types.js";
@@ -16,7 +17,7 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
 
     async updateDocumentUnsafe(_id: string, fields: Object): Promise<boolean> {
         const query = `
-            UPDATE "${this.tableName}"
+            UPDATE ${identifier(this.tableName)}
             SET data = data || $1,
                 _lastUpdate = CURRENT_TIMESTAMP
             WHERE _id = $2
@@ -33,7 +34,7 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
         delete (updateData as any)._version;
 
         const query = `
-            UPDATE "${this.tableName}" 
+            UPDATE ${identifier(this.tableName)} 
             SET data = data || $1, 
                 _version = _version + 1,
                 _lastUpdate = CURRENT_TIMESTAMP
@@ -76,8 +77,7 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
     }
 
     private buildFieldCondition(key: string, val: any, values: any[]): string {
-        const isCore = ["_id", "_version", "_created", "_lastUpdate"].includes(key);
-        const colExpr = isCore ? `"${key}"` : `data->>'${key}'`;
+        const colExpr = fieldExpression(key);
 
         if(val===null)return `${colExpr} IS NULL`; // Mongo null also matches a missing field.
 
@@ -124,32 +124,32 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
     async distinct(field: string, query: any): Promise<any> {
         const values: any[] = [];
         const whereClause = this.buildWhereClause(query, values);
-        const isCore = ["_id", "_version", "_created", "_lastUpdate"].includes(field);
-        const colExpr = isCore ? `"${field}"` : `data->>'${field}'`;
+        const colExpr = fieldExpression(field);
 
-        const res = await this.pool.query(`SELECT DISTINCT ${colExpr} AS val FROM "${this.tableName}"${whereClause}`, values);
+        const res = await this.pool.query(`SELECT DISTINCT ${colExpr} AS val FROM ${identifier(this.tableName)}${whereClause}`, values);
         return res.rows.map((r: any) => r.val);
     }
 
     async findSome<T>(query: any, options: IFindOptions = {}): Promise<T[]> {
-        let sql = `SELECT * FROM "${this.tableName}"`;
+        let sql = `SELECT * FROM ${identifier(this.tableName)}`;
         const values: any[] = [];
         sql += this.buildWhereClause(query, values);
 
         if (options.sort && Object.keys(options.sort).length > 0) {
             const sortClauses = Object.entries(options.sort).map(([key, dir]) => {
-                const isCore = ["_id", "_version", "_created", "_lastUpdate"].includes(key);
-                const expr = isCore ? `"${key}"` : `data->>'${key}'`;
+                const expr = fieldExpression(key);
                 return `${expr} ${dir === -1 ? "DESC" : "ASC"}`;
             });
             sql += ` ORDER BY ${sortClauses.join(", ")}`;
         }
 
         if (options.limit !== undefined) {
-            sql += ` LIMIT ${options.limit}`;
+            values.push(options.limit);
+            sql += ` LIMIT $${values.length}`;
         }
         if (options.from !== undefined) {
-            sql += ` OFFSET ${options.from}`;
+            values.push(options.from);
+            sql += ` OFFSET $${values.length}`;
         }
 
         const res = await this.pool.query(sql, values);
@@ -186,7 +186,7 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
     async count(query: any): Promise<number> {
         const values: any[] = [];
         const whereClause = this.buildWhereClause(query, values);
-        const res = await this.pool.query(`SELECT COUNT(*) AS count FROM "${this.tableName}"${whereClause}`, values);
+        const res = await this.pool.query(`SELECT COUNT(*) AS count FROM ${identifier(this.tableName)}${whereClause}`, values);
         return parseInt(res.rows[0].count, 10);
     }
 
@@ -214,7 +214,7 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
         delete data.id;
 
         const query = `
-            INSERT INTO "${this.tableName}" (_id, data)
+            INSERT INTO ${identifier(this.tableName)} (_id, data)
             VALUES ($1, $2)
             RETURNING _id
         `;
@@ -228,35 +228,30 @@ export class PostgresBasicCollection implements IPhysicalCollection, ICollection
     }
 
     async deleteById(_id: string) {
-        const res = await this.pool.query(`DELETE FROM "${this.tableName}" WHERE _id = $1`, [_id]);
+        const res = await this.pool.query(`DELETE FROM ${identifier(this.tableName)} WHERE _id = $1`, [_id]);
         return res.rowCount === 1;
     }
 
     async deleteByQuery(query: any) {
         const values: any[] = [];
         const whereClause = this.buildWhereClause(query, values);
-        const res = await this.pool.query(`DELETE FROM "${this.tableName}"${whereClause}`, values);
+        const res = await this.pool.query(`DELETE FROM ${identifier(this.tableName)}${whereClause}`, values);
         return res.rowCount;
     }
 
-    ensureIndex(keys: Object, options: { unique?: boolean } = {}) {
+    async ensureIndex(keys: Object, options: { unique?: boolean } = {}) {
         const fieldEntries = Object.keys(keys);
         if (fieldEntries.length === 0) {
             // Default GIN index on data
-            this.pool.query(`CREATE INDEX IF NOT EXISTS "idx_${this.tableName}_gin_data" ON "${this.tableName}" USING gin (data)`).catch(() => {});
+            await this.pool.query(`CREATE INDEX IF NOT EXISTS ${identifier(`idx_${this.tableName}_gin_data`)} ON ${identifier(this.tableName)} USING gin (data)`);
             return;
         }
 
         const indexName = `idx_${this.tableName}_${fieldEntries.join("_")}`;
-        const indexExprs = fieldEntries.map(f => {
-            if (["_id", "_version", "_created", "_lastUpdate"].includes(f)) {
-                return `"${f}"`;
-            }
-            return `(data->>'${f}')`;
-        });
+        const indexExprs = fieldEntries.map(f => `(${fieldExpression(f)})`);
         const uniqueStr = options.unique ? "UNIQUE" : "";
-        const sql = `CREATE ${uniqueStr} INDEX IF NOT EXISTS "${indexName}" ON "${this.tableName}" (${indexExprs.join(", ")})`;
-        this.pool.query(sql).catch((err: any) => console.warn("Failed to create index:", err.message));
+        const sql = `CREATE ${uniqueStr} INDEX IF NOT EXISTS ${identifier(indexName)} ON ${identifier(this.tableName)} (${indexExprs.join(", ")})`;
+        await this.pool.query(sql);
     }
 
     async findOneAndModify(criteria: any, change: Object) {
