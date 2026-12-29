@@ -1,5 +1,10 @@
+/**
+ * Responsibility: Native SQLite CRUD, indexing and collection query adaptation.
+ * Scope: One physical collection; full text delegates to the explicit FTS5 index implementation.
+ */
 import {generate} from "short-uuid";
-import {DuplicateKeyError, ICollection, IFindOptions, IPhysicalCollection, StreamFormats} from "../storage.js";
+import {ensureSqliteTextIndex,searchSqliteText,type SqliteIndexOptions} from "./sqlite-text-index.js";
+import {DuplicateKeyError, ICollection, IFindOptions, IPhysicalCollection, StreamFormats, type TextSearchOptions, type TextSearchResult} from "../storage.js";
 import {IReadOptions, IReadResult} from "../../types.js";
 import {LoggedException} from "../../utils/logged-exception.js";
 
@@ -342,7 +347,8 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
         }
     }
 
-    ensureIndex(keys: Object, options: { unique?: boolean } = {}) {
+    ensureIndex(keys: Object, options: SqliteIndexOptions = {}) {
+        if (Object.values(keys).includes('text')) return ensureSqliteTextIndex(this.db,this.tableName,keys,options);
         const fieldEntries = Object.keys(keys);
         if (fieldEntries.length === 0) return;
 
@@ -357,6 +363,10 @@ export class SqliteBasicCollection implements IPhysicalCollection, ICollection {
         const uniqueStr = options.unique ? "UNIQUE" : "";
         const sql = `CREATE ${uniqueStr} INDEX IF NOT EXISTS "${indexName}" ON "${this.tableName}" (${indexExprs.join(", ")})`;
         this.db.exec(sql);
+    }
+
+    async searchText(options: TextSearchOptions): Promise<TextSearchResult> {
+        return searchSqliteText(this.db,this.tableName,options);
     }
 
     async findOneAndModify(criteria: any, change: Object) {

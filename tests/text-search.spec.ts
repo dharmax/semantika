@@ -61,7 +61,7 @@ test.skipIf(!uri)('an editorial caller searches one indexed entity collection, w
         await store.close()
     }
 })
-test('a collection without full-text support reports that explicitly',async()=>{
+test('an unindexed SQLite collection reports that explicitly',async()=>{
     const store=new SqliteStore(':memory:')
     try{
         const sp=new SemanticPackage('searchsqlite',model,store)
