@@ -15,11 +15,11 @@ class Other extends AbstractEntity { static readonly dcr=new EntityDcr(Other,tem
 const model={entityDcrs:[Article.dcr,Other.dcr],predicateDcrs:[]};
 const opts={weights:{title:8,body:1},default_language:"none",language_override:"_textSearchLanguage"};
 
-test("an editorial caller searches one exact entity type files, titles and phrases with Hebrew and stable filtered paging",async()=>{
+test("an editorial caller searches one exact entity type, titles and phrases with Hebrew and stable filtered paging",async()=>{
     const dir=mkdtempSync(join(tmpdir(),"semantika-fts-")),path=join(dir,"disposable.db");
     let store=new SqliteStore(path);
     try {
-        let sp=new SemanticPackage("sqlite_search",model,store);
+        let sp=new SemanticPackage("search_native",model,store);
         let c=await sp.collectionForEntityType(Article.dcr);
         const other=await sp.collectionForEntityType(Other.dcr);
         const create=(dcr:EntityDcr,title:string,body:string,language="en",status="public")=>sp.createEntity(dcr,{title,body,language,status});
@@ -72,7 +72,7 @@ test("an editorial caller searches one exact entity type files, titles and phras
         await c.ensureIndex({body:"text",title:"text"},opts);
         expect(()=>c.ensureIndex({title:"text"},{})).toThrow("different");
         await store.close();store=new SqliteStore(path);
-        sp=new SemanticPackage("sqlite_search",model,store);c=await sp.collectionForEntityType(Article.dcr);
+        sp=new SemanticPackage("search_native",model,store);c=await sp.collectionForEntityType(Article.dcr);
         expect((await search("moon",0,10)).items.map(x=>x.id).sort()).toEqual([sunset.id,newly.id].sort());
         await c.updateDocumentUnsafe(newly.id,{body:"clouds"});
         expect((await search("moon")).items.map(x=>x.id)).toEqual([sunset.id]);

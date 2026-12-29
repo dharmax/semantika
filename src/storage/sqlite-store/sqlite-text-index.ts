@@ -37,7 +37,8 @@ function indexSpec(keys: Object, options: SqliteIndexOptions): IndexSpec {
         Object.keys(options).some(k => !["unique", "weights", "default_language", "language_override"].includes(k)) ||
         (options.weights !== undefined && (!simpleObject(options.weights) || Object.entries(options.weights).some(([f, v]) => !fields.includes(f) || !weight(v)))))
         throw new TypeError("SQLite text index requires 1–16 text fields, positive weights, and language 'none' (no stemming).");
-    return {fields, weights: fields.map(f => options.weights?.[f] ?? 1)};
+    const weights = simpleObject(options.weights) ? options.weights : {} as Record<string, unknown>;
+    return {fields, weights: fields.map(f => {const v=weights[f]; return weight(v)?v:1;})};
 }
 function get(db: any, sql: string, ...params: Binding[]) {
     const stmt = db.prepare(sql);

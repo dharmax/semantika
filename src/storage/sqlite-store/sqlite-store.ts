@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Own SQLite connection, physical collections and atomic batch writes.
+ * Scope: Native storage lifecycle and related transaction boundaries; no application schema semantics.
+ */
 import {createRequire} from "node:module";
 import {AbstractStorage, ICollection, IPhysicalCollection, StorageSession} from "../storage.js";
 import {EntityDcr} from "../../descriptors.js";
@@ -200,18 +204,23 @@ export class SqliteStore extends AbstractStorage {
     }
 
     async purgeDatabase(): Promise<any> {
-        const stmt = this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
-        let tables: Array<{name: string}>;
+        const names = (sql: string): Array<{name: string}> => {
+            const stmt = this.db.prepare(sql);
+            try { return stmt.all(); } finally { stmt.finalize?.(); }
+        };
+        const drop = ({name}: {name: string}) => this.db.exec(`DROP TABLE IF EXISTS "${name.replaceAll('"', '""')}"`);
+        // SQLite owns virtual-table shadow storage. After VACUUM their order in sqlite_master need not follow
+        // the virtual table; never attempt to drop an FTS shadow directly. First let each virtual table remove it.
+        this.db.exec("SAVEPOINT semantika_purge");
         try {
-            tables = stmt.all();
-        } finally {
-            stmt.finalize?.();
+            for (const table of names("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE 'CREATE VIRTUAL TABLE%'")) drop(table);
+            for (const table of names("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) drop(table);
+            this.db.exec("RELEASE semantika_purge");
+            return true;
+        } catch (error) {
+            this.db.exec("ROLLBACK TO semantika_purge"); this.db.exec("RELEASE semantika_purge");
+            throw error;
         }
-        for (const t of tables) {
-            const tableName = t.name;
-            this.db.exec(`DROP TABLE IF EXISTS "${tableName}"`);
-        }
-        return true;
     }
 
     async close(): Promise<void> {
