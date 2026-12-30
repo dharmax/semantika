@@ -10,6 +10,31 @@ import {ID_SEPARATOR} from './utils/constants.js'
 export type ParentReference=Readonly<{parent:SemanticPackage;kind:ArtifactKind;id:string;type:string}>
 /** A host synchronously admits the exact reference at the point of read and mutation dispatch. */
 export type ParentReferenceAuthority=(reference:ParentReference)=>boolean
+/** Capture graph identity before any async work; a caller-owned artifact is mutable. */
+export function endpointIdentity(endpoint:SemanticArtifact):ParentReference{
+    const ref={parent:endpoint.semanticPackage,kind:endpoint.artifactKind,id:endpoint.id,type:endpoint.typeName()}
+    if((ref.kind!=='entity'&&ref.kind!=='predicate')||typeof ref.id!=='string'||!ref.id||
+        typeof ref.type!=='string'||!ref.type)throw new RangeError('Invalid endpoint identity')
+    return Object.freeze(ref)
+}
+async function verifyPersisted(ref:ParentReference,check:()=>void){
+    check()
+    const predicate=ref.kind==='predicate'
+    const parent=ref.parent
+    if(!predicate&&ref.id.split(ID_SEPARATOR).at(-2)!==ref.type)
+        throw new RangeError('Endpoint reference has mismatched type')
+    const collection=predicate?await parent.predicateCollection(parent.ontology.pdcr(ref.type)):
+        await parent.collectionForEntityType(parent.ontology.edcr(ref.type))
+    check()
+    const rows=await collection.findSome<Record<string,unknown>>({_id:ref.id},{
+        projection:['_id','_version',...predicate?['predicateName']:[]],limit:1,asDto:true
+    })
+    check()
+    const row=rows[0]
+    if(!row||row._id!==ref.id||typeof row._version!=='number'||!Number.isSafeInteger(row._version)||row._version<1||
+        predicate&&row.predicateName!==ref.type)
+        throw new RangeError('Endpoint reference does not identify a persisted artifact')
+}
 
 export class ParentReferenceGate {
     private readonly direct:readonly SemanticPackage[]
@@ -27,29 +52,17 @@ export class ParentReferenceGate {
             this.topology.owner(ref.parent.name,ref.id)!==ref.parent||this.authorize?.(ref)!==true)
             throw new RangeError('Parent reference is not admitted')
     }
-    reference(endpoint:SemanticArtifact,copyFields?:readonly string[]){
-        const ref:ParentReference=Object.freeze({parent:endpoint.semanticPackage,kind:endpoint.artifactKind,id:endpoint.id,type:endpoint.typeName()})
+    reference(ref:ParentReference,copyFields?:readonly string[]){
         this.check(ref)
         // An identity-reference grant is not permission to copy parent fields into the child.
         if(copyFields?.length)throw new RangeError('Parent reference cannot copy indexed endpoint fields')
         return ref
     }
-    async verify(ref:ParentReference){
-        this.check(ref)
-        const predicate=ref.kind==='predicate'
-        const parent=ref.parent
-        if(!predicate&&ref.id.split(ID_SEPARATOR).at(-2)!==ref.type)
-            throw new RangeError('Parent reference has mismatched type')
-        const collection=predicate?await parent.predicateCollection(parent.ontology.pdcr(ref.type)):
-            await parent.collectionForEntityType(parent.ontology.edcr(ref.type))
-        this.check(ref)
-        const rows=await collection.findSome<Record<string,unknown>>({_id:ref.id},{
-            projection:['_id','_version',...predicate?['predicateName']:[]],limit:1,asDto:true
+    verify(ref:ParentReference){return verifyPersisted(ref,()=>this.check(ref))}
+    verifyLocal(ref:ParentReference){
+        return verifyPersisted(ref,()=>{
+            if(ref.parent!==this.child)throw new RangeError('Endpoint owner is not the local child')
+            this.requireLocalId(ref.id)
         })
-        this.check(ref)
-        const row=rows[0]
-        if(!row||row._id!==ref.id||typeof row._version!=='number'||!Number.isSafeInteger(row._version)||row._version<1||
-            predicate&&row.predicateName!==ref.type)
-            throw new RangeError('Parent reference does not identify a persisted artifact')
     }
 }

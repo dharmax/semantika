@@ -19,7 +19,7 @@ import {IPredicateRecord, PredicateCollection} from "./predicates-collection.js"
 import {Tag, TagTaxonomy} from "./tag.js";
 import {evaluateTagQuery, TagQueryExpression} from "./tag-query.js";
 import {PackageComposition,attachComposition,compositionOf,inheritWritableOntology} from "./package-composition.js";
-import {ParentReferenceGate,type ParentReference,type ParentReferenceAuthority} from "./parent-reference.js";
+import {ParentReferenceGate,endpointIdentity,type ParentReference,type ParentReferenceAuthority} from "./parent-reference.js";
 
 /**
  * A Semantic package represents and contains semantic artifacts and provides the API to manage them and query them.
@@ -196,24 +196,25 @@ export class SemanticPackage {
         selfKeys: Record<string, any> = {},
         tags?: (string | Tag)[]
     ): Promise<Predicate> {
-        this.requireLocal();await this.ready();
+        this.requireLocal()
+        const from=endpointIdentity(source),to=endpointIdentity(target)
+        await this.ready()
         pDcr=this.localPredicateDescriptor(pDcr)
-        this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName(),source.artifactKind,target.artifactKind);
-        // Predicate references must point to a persisted relation, not an uncommitted or erased instance.
+        this.ontology.validateEndpoints(pDcr,from.type,to.type,from.kind,to.kind);
+        // Parent and child relations use the same exact captured identity, never the
+        // caller's later-mutated live endpoint object. Parent-scoped children validate
+        // both kinds of endpoint in their actual owning collection.
         const parentRefs:ParentReference[]=[]
-        for(const [side,endpoint] of [['source',source],['target',target]] as const){
+        for(const [side,ref] of [['source',from],['target',to]] as const){
             if(this.parentReferences){
-                if(endpoint.semanticPackage!==this){
-                    const ref=this.parentReferences.reference(endpoint,pDcr.keys?.[side])
+                if(ref.parent!==this){
+                    this.parentReferences.reference(ref,pDcr.keys?.[side])
                     await this.parentReferences.verify(ref)
                     parentRefs.push(ref)
-                    continue
-                }
-                this.parentReferences.requireLocalId(endpoint.id)
-            }
-            if(endpoint.artifactKind==="predicate"){
-                const current=await endpoint.semanticPackage.predicateById(endpoint.id)
-                if(!current||current.typeName()!==endpoint.typeName())throw new RangeError("Unknown predicate endpoint "+endpoint.id)
+                }else await this.parentReferences.verifyLocal(ref)
+            }else if(ref.kind==="predicate"){
+                const current=await ref.parent.predicateById(ref.id)
+                if(!current||current.typeName()!==ref.type)throw new RangeError("Unknown predicate endpoint "+ref.id)
             }
         }
         const template=this.ontology.predicates.template(pDcr);
@@ -221,12 +222,12 @@ export class SemanticPackage {
         const pCol: PredicateCollection = await this.predicateCollection(pDcr);
         const pred: IPredicateRecord = {
             predicateName: pDcr.name,
-            sourceId: source.id,
-            sourceType: source.typeName(),
-            ...(source.artifactKind==="predicate"?{sourceKind:"predicate" as const}:{}),
-            targetId: target.id,
-            targetType: target.typeName(),
-            ...(target.artifactKind==="predicate"?{targetKind:"predicate" as const}:{}),
+            sourceId: from.id,
+            sourceType: from.type,
+            ...(from.kind==="predicate"?{sourceKind:"predicate" as const}:{}),
+            targetId: to.id,
+            targetType: to.type,
+            ...(to.kind==="predicate"?{targetKind:"predicate" as const}:{}),
             payload: payload,
             timestamp: Date.now()
         };
@@ -239,6 +240,7 @@ export class SemanticPackage {
             validateArtifactTags(this.tags, rawNames, rawNames);
             pred._tags = rawNames;
         }
+        const strictLocal=this.parentReferences!==undefined
         pDcr.keys && (await addKeys());
 
         // Authority is checked synchronously immediately before local mutation dispatch.
@@ -253,8 +255,8 @@ export class SemanticPackage {
         }
 
         async function addKeys() {
-            await addKeyForEntity("target", target);
-            await addKeyForEntity("source", source);
+            await addKeyForEntity("target", target,to);
+            await addKeyForEntity("source", source,from);
 
             const recordKeys = Object.keys(pred);
             Object.keys(selfKeys).forEach(k => {
@@ -262,10 +264,11 @@ export class SemanticPackage {
                 pred[k] = selfKeys[k];
             });
 
-            async function addKeyForEntity(sideName: "source"|"target", e: SemanticArtifact) {
+            async function addKeyForEntity(sideName: "source"|"target", e: SemanticArtifact,ref:ParentReference) {
                 const fieldNames = pDcr.keys?.[sideName];
                 if (!fieldNames || !fieldNames.length) return;
-                const fields = await e.getFields(...fieldNames);
+                const artifact=strictLocal?await ref.parent.loadArtifactById(ref.id,ref.kind,...fieldNames):e
+                const fields = await artifact.getFields(...fieldNames);
                 Object.entries(fields).forEach(([f, v]) => {
                     pred[`_${sideName}_${f}`] = v;
                 });

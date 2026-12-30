@@ -121,6 +121,8 @@ export function inheritWritableOntology(name:string,local:IRawOntology,parents:r
     parents.forEach(gather)
     const topology=new PackageComposition(name,[...closure])
     const origins=[...topology.origins.values()]
+    if(origins.some(p=>p.name.startsWith(name+ID_SEPARATOR)||name.startsWith(p.name+ID_SEPARATOR)))
+        fail('ambiguous child and parent encoded ID prefixes')
     const inherited=cloneOntology(origins,name)
     const entities=new Map(inherited.entityDcrs.map(d=>[d.name,d]))
     const predicates=new Map(inherited.predicateDcrs.map(d=>[d.name,d]))

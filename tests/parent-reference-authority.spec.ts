@@ -32,6 +32,12 @@ test('A child may reference only explicitly authorized, persisted original paren
         const denied=new SemanticPackage('refdenied',{entityDcrs:[],predicateDcrs:[]},stores[2],[seed])
         const local=await child.createEntity(child.ontology.edcr('Person'),{name:'Local'})
         const deniedLocal=await denied.createEntity(denied.ontology.edcr('Person'),{name:'Denied'})
+        expect(()=>new SemanticPackage('refseed_spoof',{entityDcrs:[],predicateDcrs:[]},stores[1],[seed])).toThrow('ambiguous child and parent')
+        const localTopic=await child.createEntity(child.ontology.edcr('Topic'),{title:'Local topic'})
+        await expect(child.createPredicate(new Person(child,local.id+'-missing'),seedSchema.likes,localTopic)).rejects.toThrow('persisted artifact')
+        await expect(child.createPredicate(new Person(child,localTopic.id),seedSchema.likes,localTopic)).rejects.toThrow('mismatched type')
+        await expect(child.createPredicate(new Person(child,seedPerson.id),seedSchema.likes,localTopic)).rejects.toThrow()
+        expect(await (await child.predicateCollection(seedSchema.likes)).count({})).toBe(0)
         const originalCollection=seed.collectionForEntityType.bind(seed)
         seed.collectionForEntityType=async (...args:Parameters<typeof originalCollection>)=>{reads++;return originalCollection(...args)}
         await expect(denied.createPredicate(deniedLocal,denied.ontology.pdcr('likes'),seedTopic)).rejects.toThrow()
@@ -71,6 +77,18 @@ test('A child may reference only explicitly authorized, persisted original paren
         expect(await (await child.predicateCollection(seedSchema.likes)).count({})).toBe(0)
         seedTopicCol.findSome=find
         allowed=true
+        const secondLocal=await child.createEntity(child.ontology.edcr('Person'),{name:'Second local'})
+        const secondEntered=Promise.withResolvers<void>(),secondRelease=Promise.withResolvers<void>()
+        seedTopicCol.findSome=async (...args:Parameters<typeof find>)=>{secondEntered.resolve();await secondRelease.promise;return find(...args)}
+        const originalId=seedTopic.id,originalLocal=secondLocal.id
+        const mutation=child.createPredicate(secondLocal,seedSchema.likes,seedTopic,{reason:'Stable admitted identity'})
+        await secondEntered.promise
+        seedTopic.id=shadowTopic.id;secondLocal.id=local.id
+        secondRelease.resolve()
+        const stable=await mutation
+        seedTopic.id=originalId;secondLocal.id=originalLocal;seedTopicCol.findSome=find
+        expect(stable.targetId).toBe(originalId)
+        expect(stable.sourceId).toBe(originalLocal)
         const edge=await child.createPredicate(local,seedSchema.likes,seedTopic,{reason:'Child reference'})
         const confirms=await child.createPredicate(local,seedSchema.confirms,seedEdge)
         expect(edge.targetId).toBe(seedTopic.id)
@@ -99,3 +117,21 @@ test('A child may reference only explicitly authorized, persisted original paren
         expect((await seed.loadEntityById<Topic>(seedTopic.id)).version).toBe(originalVersion)
     }finally{await Promise.all(stores.map(s=>s.close()))}
 },10000)
+
+test('The existing independent non-parented package reference bridge remains usable until explicit migration',async()=>{
+    const leftStore=new SqliteStore(':memory:'),rightStore=new SqliteStore(':memory:')
+    await leftStore.connect();await rightStore.connect()
+    try{
+        const l=schema(),r=schema()
+        const left=new SemanticPackage('legacyseed',l.ontology,leftStore)
+        const right=new SemanticPackage('legacyprivate',r.ontology,rightStore)
+        const target=await left.createEntity(l.topic,{title:'Original legacy definition'})
+        const source=await right.createEntity(r.person,{name:'Private local'})
+        const edge=await right.createPredicate(source,r.likes,target)
+        expect(edge.semanticPackage===right).toBe(true)
+        expect(edge.targetId).toBe(target.id)
+        const original=await edge.getTarget<Topic>()
+        expect(original.id).toBe(target.id)
+        expect(original.semanticPackage===left).toBe(true)
+    }finally{await leftStore.close();await rightStore.close()}
+})
