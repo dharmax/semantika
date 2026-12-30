@@ -18,7 +18,7 @@ import {EntityCollection} from "./entities-collection.js";
 import {IPredicateRecord, PredicateCollection} from "./predicates-collection.js";
 import {Tag, TagTaxonomy} from "./tag.js";
 import {evaluateTagQuery, TagQueryExpression} from "./tag-query.js";
-import {PackageComposition,attachComposition,compositionOf} from "./package-composition.js";
+import {PackageComposition,attachComposition,compositionOf,inheritWritableOntology} from "./package-composition.js";
 
 /**
  * A Semantic package represents and contains semantic artifacts and provides the API to manage them and query them.
@@ -31,6 +31,18 @@ export class SemanticPackage {
     private readonly localStorage?:AbstractStorage;
     private readonly localCollections?:CollectionManager;
     readonly parents:SemanticPackage[];
+    private readonly inheritedSchema?:ReturnType<typeof inheritWritableOntology>
+    private localEntityDescriptor(d:EntityDcr){
+        if(!this.inheritedSchema)return d
+        const own=this.ontology.edcr(d.name)
+        if(d===own||this.inheritedSchema.entities.get(d)===own)return own
+        throw new RangeError('Unadmitted entity descriptor '+d.name)
+    }
+    private localPredicateDescriptor(d:PredicateDcr){
+        const own=this.ontology.pdcr(d.name)
+        if(!this.inheritedSchema||d===own||this.inheritedSchema.predicates.get(d)===own)return own
+        throw new RangeError('Unadmitted predicate descriptor '+d.name)
+    }
     get readOnly(){return !!compositionOf(this)}
     private requireLocal(){if(this.readOnly)throw Error("Read-only composed package has no local storage or writable artifacts; use a scoped query.")}
     get tags():TagTaxonomy{this.requireLocal();return this.localTags!}
@@ -60,7 +72,8 @@ export class SemanticPackage {
         if(!ontology||!storage)throw Error("A writable semantic package requires its ontology and storage.")
         this.parents=parents
         this.localStorage=storage
-        this.ontology = new Ontology(this, ontology);
+        this.inheritedSchema=parents.length?inheritWritableOntology(name,ontology,parents,storage):undefined
+        this.ontology = new Ontology(this, this.inheritedSchema?.ontology??ontology);
         this.localTags = new TagTaxonomy(this);
         this.localCollections = new CollectionManager(this, storage);
         SemanticPackage.semanticPackages[name] = this;
@@ -96,6 +109,7 @@ export class SemanticPackage {
             eDcr = this.ontology.edcr(idSegments[idSegments.length - 2]);
         }
         if (!eDcr) return record;
+        eDcr=this.localEntityDescriptor(eDcr)
         const rType = idSegments[idSegments.length - 2];
         if (rType && rType !== eDcr.name)
             throw `Requested entity type ${eDcr.name} does not match entity's record of type ${rType}.`;
@@ -159,7 +173,7 @@ export class SemanticPackage {
 
     async predicateCollection(pDcr: PredicateDcr): Promise<PredicateCollection> {
         this.requireLocal();await this.ready();
-        return this.collectionManager.predicateCollection(pDcr);
+        return this.collectionManager.predicateCollection(this.inheritedSchema?this.localPredicateDescriptor(pDcr):pDcr);
     }
 
     basicCollection(name: string, initFunc?: (col: ICollection) => void): Promise<ICollection> {
@@ -175,7 +189,7 @@ export class SemanticPackage {
         tags?: (string | Tag)[]
     ): Promise<Predicate> {
         this.requireLocal();await this.ready();
-        pDcr=this.ontology.pdcr(pDcr.name)
+        pDcr=this.localPredicateDescriptor(pDcr)
         this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName(),source.artifactKind,target.artifactKind);
         // Predicate references must point to a persisted relation, not an uncommitted or erased instance.
         for(const endpoint of [source,target]){
@@ -241,6 +255,7 @@ export class SemanticPackage {
 
     async deletePredicate(predicate: Predicate) {
         this.requireLocal();await this.ready();
+        if(this.inheritedSchema&&predicate.semanticPackage!==this)throw new RangeError("Cannot delete a parent-owned predicate through the child")
         await this.deleteAllEntityPredicates(predicate.id)
         const pCol = await this.collectionManager.predicateCollection(predicate);
         return pCol.deleteById(predicate.id);
@@ -296,7 +311,7 @@ export class SemanticPackage {
     }
 
     private async predicateGroups(type?: PredicateDcr, exact=false) {
-        const types=type ? this.ontology.predicates.family(type,exact) : this.ontology.allPredicateDcrs;
+        const types=type ? this.ontology.predicates.family(this.inheritedSchema?this.localPredicateDescriptor(type):type,exact) : this.ontology.allPredicateDcrs;
         const byCollection=new Map<string,PredicateDcr[]>();
         for (const d of types) {
             const key=d.collectionName || this.name+ID_SEPARATOR+"_Predicates";
@@ -410,6 +425,7 @@ export class SemanticPackage {
         initFunc?: (col: EntityCollection) => void
     ): Promise<EntityCollection> {
         this.requireLocal();await this.ready();
+        eDcr=this.localEntityDescriptor(eDcr)
         initFunc = initFunc || eDcr.initializer;
         return this.collectionManager.entityCollection(initFunc, eDcr);
     }
@@ -422,6 +438,7 @@ export class SemanticPackage {
         tags?: (string | Tag)[]
     ): Promise<T> {
         this.requireLocal();await this.ready();
+        eDcr=this.localEntityDescriptor(eDcr)
         const rawTags = tags || (fields as any)?._tags;
         fields = processTemplate(this.ontology.entities.template(eDcr), fields, superSetAllowed, cutExtraFields, eDcr.name);
         const record = { ...fields } as any;
