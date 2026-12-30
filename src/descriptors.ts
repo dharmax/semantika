@@ -13,17 +13,19 @@ import {EntityCollection} from "./entities-collection.js";
  */
 export abstract class SemanticPartDescriptor {
     protected semanticPackageName!: string;
+    private owningPackage?:SemanticPackage;
     _parents: SemanticPartDescriptor[] = [];
 
     // an optionally alternative collection name. By default, the name is automatically determined according to the type
     collectionName!: string;
 
     get semanticPackage() {
-        return SemanticPackage.findSemanticPackage(this.semanticPackageName);
+        return this.owningPackage??SemanticPackage.findSemanticPackage(this.semanticPackageName);
     }
 
     set semanticPackage(sp: SemanticPackage) {
         this.semanticPackageName = sp.name;
+        this.owningPackage=sp;
     }
 
     abstract toJSON(): any;

@@ -1,5 +1,6 @@
 /** Responsibility: Register ontology descriptors, inheritance and descriptor-owned index definitions. Scope: Schema validation and indexes, not application records. */
 import {Hierarchy} from './inheritance.js'
+import {compositionOf} from './package-composition.js'
 import {MeaningHierarchy} from './meaning-inheritance.js'
 import {SemanticPackage} from "./semantic-package.js";
 import {IRawOntology} from "./raw-ontology.js";
@@ -105,6 +106,8 @@ export class Ontology {
     }
 
     exportSchema() {
+        const composed=compositionOf(this.semanticPackage)
+        if(composed&&!composed.current())throw Error('Composed schema topology changed')
         return {
             semanticPackage: this.semanticPackage.name,
             entities: Object.fromEntries(Object.entries(this.entityDcrs).map(([name, dcr]) => [name, {
@@ -115,12 +118,14 @@ export class Ontology {
                 ...dcr.toJSON(), ...(this.predicateMeanings.get(dcr)?{meaning:this.predicateMeanings.get(dcr)}:{}), payloadFields:Object.keys(this.predicates.template(dcr) ?? {}),
                 ancestors:this.predicates.lineage(dcr).filter(t=>t!==dcr).map(t=>t.name)
             }])),
-            tags: this.semanticPackage.tags?.toJSON() ?? {}
+            tags: composed?{}:this.semanticPackage.tags?.toJSON() ?? {},
+            ...(composed?{origins:[...composed.origins.keys()],tagsByOrigin:composed.tagsByOrigin()}: {})
         };
     }
 
     /** Initialize descriptor indexes with the collection that owns their lifetime. */
     async initializePredicateIndexes(collection: PredicateCollection): Promise<void> {
+        if(this.semanticPackage.readOnly)throw Error("Read-only composed package cannot initialize physical indexes.")
         for (const dcr of Object.values(this.predicateDcrs)) {
             const name = dcr.collectionName || this.semanticPackage.name + ID_SEPARATOR + "_Predicates";
             if (name !== collection.name || !dcr.keys) continue;

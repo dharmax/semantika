@@ -17,7 +17,7 @@ export function finiteQueryScope(refs:readonly ScopedArtifact[],revision:Semanti
     }
     const ordered=[...byId.values()].sort((a,b)=>compare(a.id,b.id))
     return {revision,maxWork:options.maxWork,
-        resolve:ref=>byId.get(key(ref)),
+        resolve:ref=>{const found=byId.get(key(ref));return found&&(ref.origin===undefined||ref.origin===found.origin)?found:undefined},
         candidates(request:CandidateRequest){
             const types=new Set(request.types),result:ScopedArtifact[]=[]
             for(const ref of ordered){

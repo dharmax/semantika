@@ -13,7 +13,8 @@ export interface SemanticQueryPlan{
     match?:{from:string;via:string;to:string}
     select:{as:string;fields:string[]}[]
 }
-export interface QueryArtifactRef{kind:ArtifactKind;id:string}
+/** origin is required on trusted scoped refs in a composed package; omitted in normal single-package results. */
+export interface QueryArtifactRef{kind:ArtifactKind;id:string;origin?:string}
 export interface ScopedArtifact extends QueryArtifactRef{type:string;fields:readonly string[];version?:number}
 export interface CandidateRequest{kind:ArtifactKind;types:readonly string[];id?:string;after?:string;limit:number;endpoints?:readonly {side:'source'|'target';ref:QueryArtifactRef}[]}
 export interface CandidatePage{

@@ -6,6 +6,7 @@ import type {SemanticPackage} from '../semantic-package.js'
 import type {ArtifactKind} from '../semantic-artifact.js'
 import type {QueryBinding,QueryComparison,QueryTags,SemanticQueryPlan} from './types.js'
 import {ID_SEPARATOR} from '../utils/constants.js'
+import {compositionOf} from '../package-composition.js'
 const invalid=(message:string):never=>{throw new RangeError('Invalid semantic query: '+message)}
 const forbidden=new Set(['__proto__','prototype','constructor'])
 function object(value:unknown,keys:readonly string[]):Record<string,unknown>{
@@ -29,7 +30,7 @@ function string(value:unknown,max=120):string{
 }
 const variable=(value:unknown)=>{const name=string(value,32);return /^[a-zA-Z][a-zA-Z0-9_]*$/.test(name)?name:invalid('invalid binding name')}
 const field=(value:unknown)=>{const name=string(value);return name.startsWith('_')||name.includes('.')||name.startsWith('$')?invalid('internal or nested field'):name}
-export function samePackage(sp:SemanticPackage,id:string){return id.split(ID_SEPARATOR)[0]===sp.name}
+export function samePackage(sp:SemanticPackage,id:string){return compositionOf(sp)?.admitsId(id)??id.split(ID_SEPARATOR)[0]===sp.name}
 export function allowedTypes(sp:SemanticPackage,b:QueryBinding):string[]{
     return (b.kind==='entity'?sp.ontology.entities.family(sp.ontology.edcr(b.type),b.exact):
         sp.ontology.predicates.family(sp.ontology.pdcr(b.type),b.exact)).map(d=>d.name)
@@ -55,7 +56,7 @@ function comparison(sp:SemanticPackage,b:QueryBinding,value:unknown):QueryCompar
 }
 function tagQuery(sp:SemanticPackage,value:unknown,depth=0,budget={left:32}):QueryTags{
     if(depth>4||--budget.left<0)return invalid('tag expression too complex')
-    function tag(value:unknown){const name=string(value);const actual=sp.tags.get(name);return actual?.name??invalid('unknown tag')}
+    function tag(value:unknown){const name=string(value);const composed=compositionOf(sp),actual=composed?composed.tagName(name):sp.tags.get(name)?.name;return actual??invalid('unknown tag')}
     if(typeof value==='string')return tag(value)
     const o=object(value,['has','not','and','or','xor'])
     const keys=Object.keys(o)

@@ -4,11 +4,22 @@
  */
 import type {SemanticPackage} from '../semantic-package.js'
 import {ID_SEPARATOR} from '../utils/constants.js'
-import {evaluateTagQuery} from '../tag-query.js'
+import {evaluateTagQuery,type TagQueryExpression} from '../tag-query.js'
+import {compositionOf} from '../package-composition.js'
 import {allowedTypes,samePackage,validateSemanticQuery} from './validate.js'
 import type {QueryArtifactRef,QueryBinding,QueryComparison,QueryIdentity,QueryRow,ScopedArtifact,SemanticQueryPage,
     SemanticQueryScope,SemanticQueryView} from './types.js'
 
+// A tag missing from a package's own taxonomy is not a proven negative in that package.
+function knownTags(query:TagQueryExpression,owner:SemanticPackage):boolean{
+    if(typeof query==='string')return owner.tags.get(query)?.name===query
+    if('has'in query)return typeof query.has==='string'&&owner.tags.get(query.has)?.name===query.has
+    if('not'in query)return knownTags(query.not,owner)
+    if('and'in query)return query.and.every(q=>knownTags(q,owner))
+    if('or'in query)return query.or.every(q=>knownTags(q,owner))
+    if('xor'in query)return query.xor.every(q=>knownTags(q,owner))
+    return false
+}
 type Loaded={identity:QueryIdentity;values:Record<string,unknown>;endpoints?:{source:QueryArtifactRef;target:QueryArtifactRef;sourceType:string;targetType:string}}
 type CursorState={after?:string;pending:ScopedArtifact[];exhausted:boolean;complete:boolean;work:number;carry?:ScopedArtifact}
 const compare=(a:string,b:string)=>a<b?-1:a>b?1:0
@@ -33,7 +44,7 @@ function matches(actual:unknown,c:QueryComparison){
 /** Open a read-only, host-bound query. Validation errors are distinct from unavailable/empty evidence. */
 export async function query(sp:SemanticPackage,input:unknown,scope:SemanticQueryScope):Promise<SemanticQueryView>{
     await sp.ready()
-    const plan=validateSemanticQuery(sp,input)
+    const plan=validateSemanticQuery(sp,input),composed=compositionOf(sp)
     let initialRevision:string|undefined
     try{initialRevision=await scope.revision()}catch{initialRevision=undefined}
     const maxWork=bound(scope.maxWork,500,10_000),byName=new Map(plan.bind.map(b=>[b.as,b]))
@@ -48,14 +59,20 @@ export async function query(sp:SemanticPackage,input:unknown,scope:SemanticQuery
     let disposed=false
     async function check(signal?:AbortSignal){
         if(disposed||signal?.aborted||initialRevision===undefined)throw new Changed('unavailable')
+        if(composed&&!composed.current())throw new Changed('stale')
         const next=await scope.revision()
         if(disposed||signal?.aborted||next===undefined)throw new Changed('unavailable')
-        if(next!==initialRevision)throw new Changed('stale')
+        if(next!==initialRevision||composed&&!composed.current())throw new Changed('stale')
+    }
+    function owning(ref:QueryArtifactRef){
+        return composed?composed.owner(ref.origin,ref.id):
+            (ref.origin===undefined||ref.origin===sp.name)&&samePackage(sp,ref.id)?sp:undefined
     }
     async function resolve(ref:QueryArtifactRef){
         if(!samePackage(sp,ref.id))return
         const scoped=await scope.resolve(ref)
-        if(scoped&&(scoped.kind!==ref.kind||scoped.id!==ref.id))throw new Changed('unavailable')
+        if(scoped&&(scoped.kind!==ref.kind||scoped.id!==ref.id||ref.origin!==undefined&&ref.origin!==scoped.origin))throw new Changed('unavailable')
+        if(!scoped||!owning(scoped))return
         return scoped
     }
     async function load(ref:QueryArtifactRef,b:QueryBinding,signal?:AbortSignal):Promise<Loaded|undefined>{
@@ -63,13 +80,17 @@ export async function query(sp:SemanticPackage,input:unknown,scope:SemanticQuery
         if(ref.kind!==b.kind||b.id!==undefined&&ref.id!==b.id)return
         const scoped=await resolve(ref)
         if(!scoped||!family.get(b.as)!.has(scoped.type))return
+        const owner=owning(scoped)!
+        if(!(scoped.kind==='entity'?owner.ontology.edcrNames():owner.ontology.pdcrNames()).includes(scoped.type))return
+        await check(signal)
         const fields=[...new Set([...(b.where??[]).map(c=>c.field),...selection.get(b.as)??[]])]
         if(fields.some(f=>!scoped.fields.includes(f))||b.tags!==undefined&&!scoped.fields.includes('_tags'))return
         // Use the public collection facade with an internally generated exact ID filter. Never
         // load a foreign package, materialize an unbounded peer list, or return a live artifact.
         const isPredicate=ref.kind==='predicate'
-        const col=isPredicate?await sp.predicateCollection(sp.ontology.pdcr(scoped.type)):
-            await sp.collectionForEntityType(sp.ontology.edcr(scoped.type))
+        const col=isPredicate?await owner.predicateCollection(owner.ontology.pdcr(scoped.type)):
+            await owner.collectionForEntityType(owner.ontology.edcr(scoped.type))
+        await check(signal)
         const projection=['_id','_version',...(b.tags?['_tags']:[]),...(isPredicate?
             ['predicateName','sourceId','sourceType','sourceKind','targetId','targetType','targetKind',...(fields.length?['payload']:[])]:fields)]
         const rows=await col.findSome<Record<string,unknown>>({_id:ref.id},{projection,limit:1,asDto:true})
@@ -79,7 +100,7 @@ export async function query(sp:SemanticPackage,input:unknown,scope:SemanticQuery
         if(row._id!==ref.id||typeof row._version!=='number'||!Number.isSafeInteger(row._version)||row._version<1)return
         if(scoped.version!==undefined&&scoped.version!==row._version)throw new Changed('stale')
         if(isPredicate&&row.predicateName!==scoped.type||!isPredicate&&ref.id.split(ID_SEPARATOR).at(-2)!==scoped.type)return
-        const identity:QueryIdentity={kind:ref.kind,id:ref.id,type:scoped.type,version:row._version}
+        const identity:QueryIdentity={kind:ref.kind,id:ref.id,type:scoped.type,version:row._version,...composed?{origin:owner.name}:{}}
         let relation:Loaded['endpoints']
         if(isPredicate){
             function endpoint(side:'source'|'target'):QueryArtifactRef|undefined{
@@ -95,16 +116,20 @@ export async function query(sp:SemanticPackage,input:unknown,scope:SemanticQuery
             if(!src||!dst||src.type!==row.sourceType||dst.type!==row.targetType)return
             // Legacy/migrated predicates must still satisfy today's declared endpoint rules,
             // whether selected directly, used as the connecting edge or as another artifact's endpoint.
-            try{sp.ontology.validateEndpoints(sp.ontology.pdcr(scoped.type),src.type,dst.type,src.kind,dst.kind)}catch{return}
+            try{
+                owner.ontology.validateEndpoints(owner.ontology.pdcr(scoped.type),src.type,dst.type,src.kind,dst.kind)
+                if(composed)sp.ontology.validateEndpoints(sp.ontology.pdcr(scoped.type),src.type,dst.type,src.kind,dst.kind)
+            }catch{return}
             relation={source,target,sourceType:row.sourceType,targetType:row.targetType}
         }
-        if(b.tags&&!evaluateTagQuery(Array.isArray(row._tags)?row._tags as string[]:[],b.tags,sp.tags))return
+        if(b.tags&&(!knownTags(b.tags,owner)||!evaluateTagQuery(Array.isArray(row._tags)?row._tags as string[]:[],b.tags,owner.tags)))return
         const data=isPredicate?(row.payload&&typeof row.payload==='object'?row.payload as Record<string,unknown>:{}):row
         if((b.where??[]).some(c=>!own(data,c.field)||!matches(data[c.field],c)))return
         const values=Object.fromEntries((selection.get(b.as)??[]).filter(f=>own(data,f)).map(f=>[f,data[f]]))
         return {identity,values,...relation?{endpoints:relation}:{}}
     }
     async function match(candidate:ScopedArtifact,signal?:AbortSignal):Promise<QueryRow|undefined>{
+        if(composed&&!candidate.origin)return // candidate origin is trusted host metadata, not an inferred registry ID
         const first=await load(candidate,driver,signal)
         if(!first)return
         const makeRow=(list:[QueryBinding,Loaded][],witness?:QueryRow['witness']):QueryRow=>({

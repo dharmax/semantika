@@ -18,6 +18,7 @@ import {EntityCollection} from "./entities-collection.js";
 import {IPredicateRecord, PredicateCollection} from "./predicates-collection.js";
 import {Tag, TagTaxonomy} from "./tag.js";
 import {evaluateTagQuery, TagQueryExpression} from "./tag-query.js";
+import {PackageComposition,attachComposition,compositionOf} from "./package-composition.js";
 
 /**
  * A Semantic package represents and contains semantic artifacts and provides the API to manage them and query them.
@@ -26,8 +27,15 @@ import {evaluateTagQuery, TagQueryExpression} from "./tag-query.js";
  */
 export class SemanticPackage {
     readonly ontology: Ontology;
-    readonly tags: TagTaxonomy;
-    private collectionManager: CollectionManager;
+    private readonly localTags?:TagTaxonomy;
+    private readonly localStorage?:AbstractStorage;
+    private readonly localCollections?:CollectionManager;
+    readonly parents:SemanticPackage[];
+    get readOnly(){return !!compositionOf(this)}
+    private requireLocal(){if(this.readOnly)throw Error("Read-only composed package has no local storage or writable artifacts; use a scoped query.")}
+    get tags():TagTaxonomy{this.requireLocal();return this.localTags!}
+    get storage():AbstractStorage{this.requireLocal();return this.localStorage!}
+    private get collectionManager():CollectionManager{this.requireLocal();return this.localCollections!}
     static semanticPackages: { [name: string]: SemanticPackage } = {};
 
     /**
@@ -38,18 +46,35 @@ export class SemanticPackage {
      */
     constructor(
         readonly name: string,
-        ontology: RawOntology,
-        readonly storage: AbstractStorage,
-        readonly parents: SemanticPackage[] = []
+        ontology: RawOntology | undefined,
+        storage: AbstractStorage | undefined,
+        parents: SemanticPackage[] = []
     ) {
+        if(ontology===undefined&&storage===undefined){
+            const context=new PackageComposition(name,parents)
+            this.parents=Object.freeze([...parents]) as unknown as SemanticPackage[]
+            this.ontology=new Ontology(this,context.ontology)
+            attachComposition(this,context)
+            return // no own collection, tag registry, storage or global registration
+        }
+        if(!ontology||!storage)throw Error("A writable semantic package requires its ontology and storage.")
+        this.parents=parents
+        this.localStorage=storage
         this.ontology = new Ontology(this, ontology);
-        this.tags = new TagTaxonomy(this);
-        this.collectionManager = new CollectionManager(this, storage);
+        this.localTags = new TagTaxonomy(this);
+        this.localCollections = new CollectionManager(this, storage);
         SemanticPackage.semanticPackages[name] = this;
     }
 
+    /** All real parent instances, including inherited ancestors, must be explicitly admitted. */
+    static compose(name:string,admittedParents:readonly SemanticPackage[]):SemanticPackage{
+        return new SemanticPackage(name,undefined,undefined,[...admittedParents])
+    }
+
     async ready(): Promise<this> {
-        await this.tags.ready();
+        const composed=compositionOf(this)
+        if(composed)await composed.ready()
+        else await this.tags.ready()
         return this;
     }
 
@@ -62,6 +87,7 @@ export class SemanticPackage {
      * Create an entity instance from a record and possibly from id only. If it is not an entity, it just returns the record unchanged.
      */
     makeEntity<T extends AbstractEntity>(eDcr?: EntityDcr, id?: string, record?: any): T {
+        this.requireLocal()
         id = id || (record?._id || record?.id);
         if (!id) return legacyNull<T>();
         const idSegments = id.split(ID_SEPARATOR);
@@ -91,7 +117,7 @@ export class SemanticPackage {
      * internal
      */
     async loadEntityById<T>(id: string, ...projection: string[]): Promise<T> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         const idSegments = id.split(ID_SEPARATOR);
         const entityTypeName = idSegments[idSegments.length - 2];
         const spName = idSegments[0];
@@ -119,7 +145,7 @@ export class SemanticPackage {
     }
 
     async predicateById(pid: string): Promise<Predicate | null> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         for (const [col] of await this.predicateGroups()) {
             const record = await col.findById<IPredicateRecord>(pid);
             if (record) return new Predicate(this, record);
@@ -132,7 +158,7 @@ export class SemanticPackage {
     }
 
     async predicateCollection(pDcr: PredicateDcr): Promise<PredicateCollection> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         return this.collectionManager.predicateCollection(pDcr);
     }
 
@@ -148,7 +174,7 @@ export class SemanticPackage {
         selfKeys: Record<string, any> = {},
         tags?: (string | Tag)[]
     ): Promise<Predicate> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         pDcr=this.ontology.pdcr(pDcr.name)
         this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName(),source.artifactKind,target.artifactKind);
         // Predicate references must point to a persisted relation, not an uncommitted or erased instance.
@@ -214,7 +240,7 @@ export class SemanticPackage {
     }
 
     async deletePredicate(predicate: Predicate) {
-        await this.ready();
+        this.requireLocal();await this.ready();
         await this.deleteAllEntityPredicates(predicate.id)
         const pCol = await this.collectionManager.predicateCollection(predicate);
         return pCol.deleteById(predicate.id);
@@ -225,7 +251,7 @@ export class SemanticPackage {
      * The owning semantic package is the deletion scope, as with original entity relationships.
      */
     async deleteAllEntityPredicates(entityId: string) {
-        await this.ready();
+        this.requireLocal();await this.ready();
         const groups=[...await this.predicateGroups()]
         const counts=new Map(groups.map(([col])=>[col,0]))
         const visited=new Set([entityId]),queue=[entityId]
@@ -254,7 +280,7 @@ export class SemanticPackage {
         entityId?: string,
         opts: IFindPredicatesOptions = {}
     ): Promise<Predicate[]> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         return <Promise<Predicate[]>>this.loadPredicates(incoming, predicate, entityId, opts, undefined);
     }
 
@@ -265,7 +291,7 @@ export class SemanticPackage {
         opts: IFindPredicatesOptions = {},
         pagination: IReadOptions
     ): Promise<IReadResult> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         return <Promise<IReadResult>>this.loadPredicates(incoming, predicate, entityId, opts, pagination);
     }
 
@@ -360,7 +386,7 @@ export class SemanticPackage {
         bidirectional: boolean,
         predicateName?: string, exactTypes=false
     ): Promise<Predicate[]> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         if (!source || !target) return [];
         const sourceId = typeof source==="string"?source:source.id;
         const targetId = typeof target==="string"?target:target.id;
@@ -383,7 +409,7 @@ export class SemanticPackage {
         eDcr: EntityDcr,
         initFunc?: (col: EntityCollection) => void
     ): Promise<EntityCollection> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         initFunc = initFunc || eDcr.initializer;
         return this.collectionManager.entityCollection(initFunc, eDcr);
     }
@@ -395,7 +421,7 @@ export class SemanticPackage {
         cutExtraFields = true,
         tags?: (string | Tag)[]
     ): Promise<T> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         const rawTags = tags || (fields as any)?._tags;
         fields = processTemplate(this.ontology.entities.template(eDcr), fields, superSetAllowed, cutExtraFields, eDcr.name);
         const record = { ...fields } as any;
@@ -418,7 +444,7 @@ export class SemanticPackage {
         eDcr?: EntityDcr,
         ...projection: ProjectionItem[]
     ): Promise<T> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         if (!entityId) throw new LoggedException("No entity id!");
         let e = <T>this.makeEntity(eDcr, entityId);
         return e.populate(...projection);
@@ -440,7 +466,7 @@ export class SemanticPackage {
             limit?: number;
         } = {}
     ): Promise<{ entities: AbstractEntity[]; predicates: Predicate[] }> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         const rootId = typeof startId === "string" ? startId : startId.id;
         const maxDepth = options.maxDepth ?? 1;
         const direction = options.direction ?? "both";
@@ -500,7 +526,7 @@ export class SemanticPackage {
         tag: Tag | string,
         options: { includeDescendants?: boolean; exactTypes?: boolean; entityType?: string } = {}
     ): Promise<T[]> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         const tagObj = typeof tag === "string" ? this.tags.get(tag) : tag;
         const canonicalName = tagObj ? tagObj.name : (typeof tag === "string" ? tag : tag.name);
         const targetTags = new Set<string>([canonicalName]);
@@ -529,7 +555,7 @@ export class SemanticPackage {
         tag: Tag | string,
         options: { includeDescendants?: boolean; exactTypes?: boolean; predicateName?: string } = {}
     ): Promise<Predicate[]> {
-        await this.ready();
+        this.requireLocal();await this.ready();
         const tagObj = typeof tag === "string" ? this.tags.get(tag) : tag;
         const canonicalName = tagObj ? tagObj.name : (typeof tag === "string" ? tag : tag.name);
         const targetTags = new Set<string>([canonicalName]);
