@@ -35,6 +35,10 @@ const plan = {
 ```
 No per-question verb table. Library is useful to programmatic callers even if no LLM is available.
 
+### Query view and pagination
+
+Both `query(plan, scope)` and the optional `searchNaturalLanguage(text, semanticPackage, asker, context)` convenience call should yield a storage-independent `SemanticQueryView` after validation (or typed clarification/unavailable/error). The model proposes only the plan; it does not receive/return a storage cursor. The view exposes async `page({cursor?, limit?})`, optionally an async iterator over pages/records, and an explicit refresh/dispose when relevant. The page includes canonical bindings/artifacts and exact supporting predicate/evidence references, opaque next cursor if more results, and coverage; count is optional, exact only if actually measured over the complete authorized matching result. Deterministic ordering with a stable identity tie-break; no materializing the whole result or exposing a raw driver cursor. Prefer a lightweight immutable view definition, not a mandatory server-side session, with host-bound scope/query/revision and authorization rechecks on every page. If consistent snapshot semantics are supported, retain them; otherwise detect relevant revision change and return stale/refresh-required rather than combining incompatible pages. The view must not leak hidden-hit counts or unauthorized cursor IDs. Existing abstract `IFindOptions.from/limit` and native text pagination can implement the first bounded slice; add keyset/snapshot primitives later only if needed. Test actual page1/page2 no duplicate/omission on stable graph, stale change and revoked scope, empty/limited coverage, cancellation, and underlying store parity. The UI is free to render a live or pageable view over this result without depending on a storage backend.
+
 ## 3. Optional semantic descriptor metadata
 
 Add a small backwards-compatible optional metadata field to EntityDcr / PredicateDcr, serialized in the public schema projection only when present. Prefer general semantic metadata (human and AI friendly), independent of any prompt:
