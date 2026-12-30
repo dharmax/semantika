@@ -1,5 +1,6 @@
 /** Responsibility: Register ontology descriptors, inheritance and descriptor-owned index definitions. Scope: Schema validation and indexes, not application records. */
 import {Hierarchy} from './inheritance.js'
+import {MeaningHierarchy} from './meaning-inheritance.js'
 import {SemanticPackage} from "./semantic-package.js";
 import {IRawOntology} from "./raw-ontology.js";
 import {LoggedException} from "./utils/logged-exception.js";
@@ -11,6 +12,8 @@ import {EntityDcr, PredicateDcr} from "./descriptors.js";
 export class Ontology {
     readonly entities: Hierarchy<EntityDcr>
     readonly predicates: Hierarchy<PredicateDcr>
+    private readonly entityMeanings: MeaningHierarchy<EntityDcr>
+    private readonly predicateMeanings: MeaningHierarchy<PredicateDcr>
     private predicateDcrs: { [name: string]: PredicateDcr } = Object.create(null);
     private entityDcrs: { [name: string]: EntityDcr } = Object.create(null);
 
@@ -37,6 +40,8 @@ export class Ontology {
         definitions.predicateDcrs.forEach(register)
         this.entities=new Hierarchy(this.allEntityDcrs,d=>d.template)
         this.predicates=new Hierarchy(this.allPredicateDcrs,d=>d.payload)
+        this.entityMeanings=new MeaningHierarchy(this.allEntityDcrs,this.entities,"fields")
+        this.predicateMeanings=new MeaningHierarchy(this.allPredicateDcrs,this.predicates,"payload")
         for(const p of this.allPredicateDcrs){
             for(const [kind,group] of [["entity",p.rules?.sourceTypes],["entity",p.rules?.targetTypes],
                 ["predicate",p.rules?.sourcePredicateTypes],["predicate",p.rules?.targetPredicateTypes]] as const){
@@ -103,11 +108,11 @@ export class Ontology {
         return {
             semanticPackage: this.semanticPackage.name,
             entities: Object.fromEntries(Object.entries(this.entityDcrs).map(([name, dcr]) => [name, {
-                ...dcr.toJSON(), fields:Object.keys(this.entities.template(dcr) ?? {}),
+                ...dcr.toJSON(), ...(this.entityMeanings.get(dcr)?{meaning:this.entityMeanings.get(dcr)}:{}), fields:Object.keys(this.entities.template(dcr) ?? {}),
                 ancestors:this.entities.lineage(dcr).filter(t=>t!==dcr).map(t=>t.name)
             }])),
             predicates: Object.fromEntries(Object.entries(this.predicateDcrs).map(([name, dcr]) => [name, {
-                ...dcr.toJSON(), payloadFields:Object.keys(this.predicates.template(dcr) ?? {}),
+                ...dcr.toJSON(), ...(this.predicateMeanings.get(dcr)?{meaning:this.predicateMeanings.get(dcr)}:{}), payloadFields:Object.keys(this.predicates.template(dcr) ?? {}),
                 ancestors:this.predicates.lineage(dcr).filter(t=>t!==dcr).map(t=>t.name)
             }])),
             tags: this.semanticPackage.tags?.toJSON() ?? {}

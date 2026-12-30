@@ -1,3 +1,5 @@
+/** Responsibility: Declare entity and predicate types, including optional authored schema meaning. */
+import {declaredMeaning,type EntityMeaning,type PredicateMeaning} from "./descriptor-meaning.js";
 import {SemanticPackage} from "./semantic-package.js";
 import {AbstractEntity} from "./abstract-entity.js";
 import {EntityTemplate} from "./utils/template-processor.js";
@@ -37,13 +39,17 @@ export class EntityDcr extends SemanticPartDescriptor {
      */
     initializer!: (col: EntityCollection) => void;
 
+    readonly meaning?:EntityMeaning;
+
     /**
      * @param clazz the JS class that represents the entity type
      * @param template the template definition of the entities' fields
      * @param _name (optional) alternative name for the dcr (it's the class name by default)
+     * @param meaning optional descriptive ontology metadata
      */
-    constructor(readonly clazz: typeof AbstractEntity, readonly template: EntityTemplate, private _name?: string) {
+    constructor(readonly clazz: typeof AbstractEntity, readonly template: EntityTemplate, private _name?: string, meaning?:EntityMeaning) {
         super();
+        this.meaning=declaredMeaning(meaning,"entity");
     }
 
     get name(): string {
@@ -59,7 +65,8 @@ export class EntityDcr extends SemanticPartDescriptor {
             name: this.name,
             collectionName: this.collectionName || this.name,
             fields: this.template ? Object.keys(this.template) : [],
-            parents: this.parents ? this.parents.map(p => p.name) : []
+            parents: this.parents ? this.parents.map(p => p.name) : [],
+            ...(this.meaning?{meaning:this.meaning}:{})
         };
     }
 }
@@ -75,6 +82,7 @@ export interface PredicateRules {
 }
 
 export class PredicateDcr extends SemanticPartDescriptor {
+    readonly meaning?:PredicateMeaning;
     get parents() {
         // @ts-ignore
         return this._parents as PredicateDcr[];
@@ -86,15 +94,18 @@ export class PredicateDcr extends SemanticPartDescriptor {
      * @param keys optional extra keys (indexed)
      * @param payload template for user payload
      * @param rules rules for what may be connected by the predicate
+     * @param meaning optional descriptive ontology metadata; does not change rules
      */
     constructor(
         readonly name: string,
         public children: PredicateDcr[] = [],
         readonly keys?: { source?: string[]; target?: string[]; self?: string[] },
         readonly payload?: EntityTemplate,
-        public rules?: PredicateRules
+        public rules?: PredicateRules,
+        meaning?:PredicateMeaning
     ) {
         super();
+        this.meaning=declaredMeaning(meaning,"predicate");
     }
 
     toJSON() {
@@ -105,7 +116,8 @@ export class PredicateDcr extends SemanticPartDescriptor {
             parents: this.parents ? this.parents.map(p => p.name) : [],
             keys: this.keys,
             ...(this.rules?{rules:this.rules}:{}),
-            payloadFields: this.payload ? Object.keys(this.payload) : []
+            payloadFields: this.payload ? Object.keys(this.payload) : [],
+            ...(this.meaning?{meaning:this.meaning}:{})
         };
     }
 }

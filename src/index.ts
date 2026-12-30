@@ -2,6 +2,7 @@ export * from "./types.js";
 export * from "./ontology.js";
 export * from "./projection.js";
 export * from "./descriptors.js";
+export type {DescriptorMeaning,LocalizedMeaning,FieldMeaning,EntityMeaning,PredicateMeaning,PredicateDirectionMeaning} from "./descriptor-meaning.js";
 export * from "./raw-ontology.js";
 export * from "./predicate.js";
 export * from "./abstract-entity.js";
