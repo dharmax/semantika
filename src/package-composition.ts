@@ -186,7 +186,7 @@ export function inheritWritableOntology(name:string,local:IRawOntology,parents:r
         d.parents.splice(0,d.parents.length,...parents)
         d.children.splice(0,d.children.length,...children)
     }
-    return {ontology:{entityDcrs:[...entities.values()],predicateDcrs:[...predicates.values()]},
+    return {topology,ontology:{entityDcrs:[...entities.values()],predicateDcrs:[...predicates.values()]},
         entities:new Map([...originalEntities].map(d=>[d,entities.get(d.name)!])),
         predicates:new Map([...originalPredicates].map(d=>[d,predicates.get(d.name)!]))}
 }

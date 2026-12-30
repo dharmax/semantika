@@ -17,3 +17,5 @@ export * from "./tag.js";
 export * from "./tag-query.js";
 export * from "./vector-store.js";
 export * from "./semantic-query/index.js";
+
+export type {ParentReference,ParentReferenceAuthority} from './parent-reference.js';

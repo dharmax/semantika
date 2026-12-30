@@ -19,6 +19,7 @@ import {IPredicateRecord, PredicateCollection} from "./predicates-collection.js"
 import {Tag, TagTaxonomy} from "./tag.js";
 import {evaluateTagQuery, TagQueryExpression} from "./tag-query.js";
 import {PackageComposition,attachComposition,compositionOf,inheritWritableOntology} from "./package-composition.js";
+import {ParentReferenceGate,type ParentReference,type ParentReferenceAuthority} from "./parent-reference.js";
 
 /**
  * A Semantic package represents and contains semantic artifacts and provides the API to manage them and query them.
@@ -32,6 +33,7 @@ export class SemanticPackage {
     private readonly localCollections?:CollectionManager;
     readonly parents:SemanticPackage[];
     private readonly inheritedSchema?:ReturnType<typeof inheritWritableOntology>
+    private readonly parentReferences?:ParentReferenceGate
     private localEntityDescriptor(d:EntityDcr){
         if(!this.inheritedSchema)return d
         const own=this.ontology.edcr(d.name)
@@ -55,12 +57,14 @@ export class SemanticPackage {
      * @param ontology the ontology associated with the SP
      * @param storage the storage for the semantic artifacts
      * @param parents optional parent semantic packages, that this one will extend
+     * @param authorizeParentReference optional exact-reference authority; parented children deny foreign references without it
      */
     constructor(
         readonly name: string,
         ontology: RawOntology | undefined,
         storage: AbstractStorage | undefined,
-        parents: SemanticPackage[] = []
+        parents: SemanticPackage[] = [],
+        authorizeParentReference?:ParentReferenceAuthority
     ) {
         if(ontology===undefined&&storage===undefined){
             const context=new PackageComposition(name,parents)
@@ -74,6 +78,7 @@ export class SemanticPackage {
         this.localStorage=storage
         this.inheritedSchema=parents.length?inheritWritableOntology(name,ontology,parents,storage):undefined
         this.ontology = new Ontology(this, this.inheritedSchema?.ontology??ontology);
+        if(this.inheritedSchema)this.parentReferences=new ParentReferenceGate(this,this.inheritedSchema.topology,authorizeParentReference)
         this.localTags = new TagTaxonomy(this);
         this.localCollections = new CollectionManager(this, storage);
         SemanticPackage.semanticPackages[name] = this;
@@ -103,6 +108,7 @@ export class SemanticPackage {
         this.requireLocal()
         id = id || (record?._id || record?.id);
         if (!id) return legacyNull<T>();
+        this.parentReferences?.requireLocalId(id)
         const idSegments = id.split(ID_SEPARATOR);
         if (!eDcr) {
             if (!id) throw new Error("Need at least a fully qualified ID");
@@ -135,7 +141,8 @@ export class SemanticPackage {
         const idSegments = id.split(ID_SEPARATOR);
         const entityTypeName = idSegments[idSegments.length - 2];
         const spName = idSegments[0];
-        if (spName !== this.name) {
+        if(this.parentReferences)this.parentReferences.requireLocalId(id)
+        else if (spName !== this.name) {
             const foreignSp = SemanticPackage.findSemanticPackage(spName);
             if (foreignSp) {
                 return foreignSp.loadEntityById(id, ...projection);
@@ -150,21 +157,22 @@ export class SemanticPackage {
 
     /** Load a graph endpoint by its explicit persisted kind; legacy records are entities. */
     async loadArtifactById(id:string,kind:ArtifactKind,...projection:string[]):Promise<SemanticArtifact>{
+        this.requireLocal();this.parentReferences?.requireLocalId(id)
         if(kind==="entity")return this.loadEntityById<AbstractEntity>(id,...projection)
         const packageName=id.split(ID_SEPARATOR)[0]
-        const owner=packageName===this.name?this:SemanticPackage.findSemanticPackage(packageName)??this
+        const owner=this.parentReferences||packageName===this.name?this:SemanticPackage.findSemanticPackage(packageName)??this
         const artifact=await owner.predicateById(id)
         if(!artifact)throw new RangeError("Unknown predicate "+id)
         return artifact
     }
 
     async predicateById(pid: string): Promise<Predicate | null> {
-        this.requireLocal();await this.ready();
+        this.requireLocal();this.parentReferences?.requireLocalId(pid);await this.ready();
         for (const [col] of await this.predicateGroups()) {
             const record = await col.findById<IPredicateRecord>(pid);
             if (record) return new Predicate(this, record);
         }
-        for (let parent of this.parents) {
+        for (let parent of this.parentReferences?[]:this.parents) {
             let p = await parent.predicateById(pid);
             if (p) return p;
         }
@@ -192,7 +200,17 @@ export class SemanticPackage {
         pDcr=this.localPredicateDescriptor(pDcr)
         this.ontology.validateEndpoints(pDcr,source.typeName(),target.typeName(),source.artifactKind,target.artifactKind);
         // Predicate references must point to a persisted relation, not an uncommitted or erased instance.
-        for(const endpoint of [source,target]){
+        const parentRefs:ParentReference[]=[]
+        for(const [side,endpoint] of [['source',source],['target',target]] as const){
+            if(this.parentReferences){
+                if(endpoint.semanticPackage!==this){
+                    const ref=this.parentReferences.reference(endpoint,pDcr.keys?.[side])
+                    await this.parentReferences.verify(ref)
+                    parentRefs.push(ref)
+                    continue
+                }
+                this.parentReferences.requireLocalId(endpoint.id)
+            }
             if(endpoint.artifactKind==="predicate"){
                 const current=await endpoint.semanticPackage.predicateById(endpoint.id)
                 if(!current||current.typeName()!==endpoint.typeName())throw new RangeError("Unknown predicate endpoint "+endpoint.id)
@@ -223,6 +241,8 @@ export class SemanticPackage {
         }
         pDcr.keys && (await addKeys());
 
+        // Authority is checked synchronously immediately before local mutation dispatch.
+        for(const ref of parentRefs)this.parentReferences!.check(ref)
         try {
             const pid = <string>await pCol.append(pred);
             pred["id"] = pred._id = pid;
@@ -256,6 +276,7 @@ export class SemanticPackage {
     async deletePredicate(predicate: Predicate) {
         this.requireLocal();await this.ready();
         if(this.inheritedSchema&&predicate.semanticPackage!==this)throw new RangeError("Cannot delete a parent-owned predicate through the child")
+        this.parentReferences?.requireLocalId(predicate.id)
         await this.deleteAllEntityPredicates(predicate.id)
         const pCol = await this.collectionManager.predicateCollection(predicate);
         return pCol.deleteById(predicate.id);
