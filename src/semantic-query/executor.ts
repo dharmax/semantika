@@ -43,10 +43,25 @@ function matches(actual:unknown,c:QueryComparison){
 
 /** Open a read-only, host-bound query. Validation errors are distinct from unavailable/empty evidence. */
 export async function query(sp:SemanticPackage,input:unknown,scope:SemanticQueryScope):Promise<SemanticQueryView>{
-    await sp.ready()
-    const plan=validateSemanticQuery(sp,input),composed=compositionOf(sp)
-    let initialRevision:string|undefined
-    try{initialRevision=await scope.revision()}catch{initialRevision=undefined}
+    // Admission must precede readiness (which may hydrate private taxonomies) and
+    // descriptor validation. A revoked host must not learn even schema existence.
+    const terminal=(status:'stale'|'unavailable'):SemanticQueryView=>({
+        async page(){return noRows(status)},dispose(){}
+    })
+    async function revision(){
+        try{return await scope.revision()}catch{return undefined}
+    }
+    const initialRevision=await revision()
+    if(initialRevision===undefined)return terminal('unavailable')
+    const composed=compositionOf(sp)
+    if(composed&&!composed.current())return terminal('stale')
+    let ready=true
+    try{await sp.ready()}catch{ready=false}
+    const afterReady=await revision()
+    if(afterReady===undefined)return terminal('unavailable')
+    if(afterReady!==initialRevision||composed&&!composed.current())return terminal('stale')
+    if(!ready)return terminal('unavailable')
+    const plan=validateSemanticQuery(sp,input)
     const maxWork=bound(scope.maxWork,500,10_000),byName=new Map(plan.bind.map(b=>[b.as,b]))
     const family=new Map(plan.bind.map(b=>[b.as,new Set(allowedTypes(sp,b))]))
     const selection=new Map(plan.select.map(s=>[s.as,s.fields]))

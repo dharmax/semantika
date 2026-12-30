@@ -163,3 +163,50 @@ test('Incompatible duplicate schemas and ambiguous package namespaces are reject
         expect(()=>SemanticPackage.compose('badrel',[q1,q2])).toThrow('incompatible predicate descriptor')
     }finally{await store.close()}
 })
+
+test('Opening a scoped query checks admission before readiness and validation, then fences held readiness',async()=>{
+    const store=new SqliteStore(':memory:');await store.connect()
+    try{
+        const schema=makeSchema()
+        const parent=new SemanticPackage('admittedseed',schema.ontology,store)
+        const view=SemanticPackage.compose('admissionview',[parent])
+        let readyCalls=0,physicalReads=0,revision:string|undefined
+        const originalReady=parent.ready.bind(parent),physical=store.getPhysicalCollection.bind(store)
+        const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>()
+        parent.ready=async()=>{readyCalls++;throw new Error('revoked readiness access')}
+        store.getPhysicalCollection=(...args:Parameters<typeof physical>)=>{physicalReads++;return physical(...args)}
+        const scope=finiteQueryScope([],()=>revision,{complete:true})
+        const badTagPlan={...direct('UnknownDescriptor',['unknown']),bind:[{as:'r',kind:'entity',type:'UnknownDescriptor',tags:'unknown-tag'}]}
+        const revoked=await query(view,badTagPlan,scope)
+        expect(await revoked.page()).toEqual({status:'unavailable',rows:[]})
+        expect(readyCalls).toBe(0);expect(physicalReads).toBe(0)
+        const failing=await query(view,badTagPlan,{...scope,revision:()=>{throw new Error('authority unavailable')}})
+        expect(await failing.page()).toEqual({status:'unavailable',rows:[]})
+        expect(readyCalls).toBe(0);expect(physicalReads).toBe(0)
+
+        // A real parent may legitimately finish an already started hydration while
+        // permission is withdrawn. No schema validation or later reads may follow.
+        parent.ready=async()=>{readyCalls++;entered.resolve();await release.promise;return originalReady()}
+        revision='before'
+        const opening=query(view,badTagPlan,scope)
+        await entered.promise
+        revision=undefined
+        release.resolve()
+        const held=await opening
+        expect(await held.page()).toEqual({status:'unavailable',rows:[]})
+        expect(readyCalls).toBe(1)
+
+        const enteredAgain=Promise.withResolvers<void>(),releaseAgain=Promise.withResolvers<void>()
+        parent.ready=async()=>{readyCalls++;enteredAgain.resolve();await releaseAgain.promise;return originalReady()}
+        revision='second'
+        const changed=query(view,badTagPlan,scope)
+        await enteredAgain.promise
+        revision='third'
+        releaseAgain.resolve()
+        expect(await (await changed).page()).toEqual({status:'stale',rows:[]})
+        expect(readyCalls).toBe(2)
+        const beforeInvalid=physicalReads
+        await expect(query(view,badTagPlan,scope)).rejects.toThrow()
+        expect(physicalReads).toBe(beforeInvalid)
+    }finally{await store.close()}
+})
