@@ -18,6 +18,11 @@ type SqliteBatchChange = {
 };
 
 const require = createRequire(import.meta.url);
+type WriteScope = {nextSavepoint:number; lost:boolean};
+// Only the exact database connection participates. Other SQLite handles and
+// externally opened transactions never implicitly gain a managed write scope.
+const writeScopes = new WeakMap<object, WriteScope>();
+
 
 export class SqliteStore extends AbstractStorage {
     public db: any;
@@ -123,9 +128,104 @@ export class SqliteStore extends AbstractStorage {
         return new SqliteBasicCollection(this.db, collectionName).findSomeSync<T>(ownCriteria);
     }
 
+    /**
+     * Compose synchronous native batches and related application writes in one
+     * explicitly store-owned immediate SQLite transaction. Other SqliteStore
+     * wrappers of the same connection can join; a different connection cannot.
+     * The callback must not control transactions or perform asynchronous work.
+     * A nested call uses a savepoint. SQLite whole-transaction rollback poisons
+     * the scope: callers must propagate the failure, not perform direct SQL.
+     */
+    withWriteTransaction<T>(write: () => T): T {
+        if (typeof write !== "function" || Object.prototype.toString.call(write) === "[object AsyncFunction]")
+            throw new TypeError("SQLite write scope requires a synchronous callback.");
+        const current = this.managedScope();
+        const run = () => {
+            const result = write();
+            if (result && typeof (result as {then?:unknown}).then === "function")
+                throw new TypeError("SQLite write scope requires a synchronous callback.");
+            return result;
+        };
+        if (current) return this.inSavepoint(current, run);
+        const scope: WriteScope = {nextSavepoint:0,lost:false};
+        return this.independentWrite(() => {
+            writeScopes.set(this.db,scope);
+            try {
+                const result = run();
+                this.assertScope(scope);
+                return result;
+            } finally {
+                writeScopes.delete(this.db);
+            }
+        });
+    }
+
+    private activeTransaction(): boolean | undefined {
+        return this.db.inTransaction ?? this.db.isTransaction;
+    }
+
+    private assertScope(scope: WriteScope) {
+        if (scope.lost || this.activeTransaction() !== true) {
+            scope.lost = true;
+            throw new Error("SQLite managed write transaction lost.");
+        }
+    }
+
+    private managedScope(): WriteScope | undefined {
+        const scope = writeScopes.get(this.db);
+        if (scope) this.assertScope(scope);
+        return scope;
+    }
+
+    private inSavepoint<T>(scope: WriteScope, write: () => T): T {
+        this.assertScope(scope);
+        const name = "semantika_write_" + ++scope.nextSavepoint;
+        this.db.exec("SAVEPOINT " + name);
+        try {
+            const result = write();
+            this.assertScope(scope);
+            this.db.exec("RELEASE SAVEPOINT " + name);
+            return result;
+        } catch (error) {
+            if (this.activeTransaction() !== true) scope.lost = true;
+            else {
+                try {
+                    this.db.exec("ROLLBACK TO SAVEPOINT " + name);
+                    this.db.exec("RELEASE SAVEPOINT " + name);
+                } catch (rollbackError) {
+                    scope.lost = true;
+                    throw new AggregateError([error, rollbackError], "SQLite savepoint and rollback failed.");
+                }
+            }
+            throw error;
+        }
+    }
+
+    private independentWrite<T>(write: () => T): T {
+        if (this.activeTransaction() !== false)
+            throw new Error("Batch requires an independent native SQLite transaction.");
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+            const result = write();
+            this.db.exec("COMMIT");
+            return result;
+        } catch (error) {
+            // SQLite can itself roll back, for example RAISE(ROLLBACK).
+            if (this.activeTransaction()) {
+                try {
+                    this.db.exec("ROLLBACK");
+                } catch (rollbackError) {
+                    throw new AggregateError([error, rollbackError], "SQLite batch and rollback failed.");
+                }
+            }
+            throw error;
+        }
+    }
+
     private runBatch(changes: ReadonlyArray<SqliteBatchChange>, writeRelated?: () => undefined): Array<Record<string, unknown>> {
-        const activeTransaction = this.db.inTransaction ?? this.db.isTransaction;
-        if (activeTransaction !== false) throw new Error("Batch requires an independent native SQLite transaction.");
+        const scope = this.managedScope();
+        if (!scope && this.activeTransaction() !== false)
+            throw new Error("Batch requires an independent native SQLite transaction.");
         const keys = new Set<string>();
         const prepared = changes.map(change => {
             if (!/^[a-zA-Z0-9_-]+$/.test(change.collectionName) || !change.id)
@@ -141,9 +241,8 @@ export class SqliteStore extends AbstractStorage {
             for (const field of ["id", "_id", "_version", "_created", "_lastUpdate"]) delete data[field];
             return {...change, data: JSON.stringify(data)};
         });
-        const result: Array<Record<string, unknown>> = [];
-        this.db.exec("BEGIN IMMEDIATE");
-        try {
+        const persist = () => {
+            const result: Array<Record<string, unknown>> = [];
             for (const change of prepared) {
                 const table = '"' + change.collectionName + '"';
                 const select = this.db.prepare(`SELECT _version, _created FROM ${table} WHERE _id = ?`);
@@ -181,19 +280,9 @@ export class SqliteStore extends AbstractStorage {
             }
             if (writeRelated && writeRelated() !== undefined)
                 throw new TypeError("Related SQLite writes must return undefined.");
-            this.db.exec("COMMIT");
             return result;
-        } catch (error) {
-            // SQLite may already have rolled back (e.g. RAISE(ROLLBACK) or an I/O failure).
-            if (this.db.inTransaction ?? this.db.isTransaction) {
-                try {
-                    this.db.exec("ROLLBACK");
-                } catch (rollbackError) {
-                    throw new AggregateError([error, rollbackError], "SQLite batch and rollback failed.");
-                }
-            }
-            throw error;
-        }
+        };
+        return scope ? this.inSavepoint(scope,persist) : this.independentWrite(persist);
     }
 
     async startSession(): Promise<StorageSession> {
