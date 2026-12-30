@@ -20,24 +20,35 @@ For the first useful slice, one anchored, one-hop or direct record pattern with 
 
 Use a strict deterministic validator against the registered ontology and field/payload templates: reject unknown names, invalid endpoint types/direction, operator/type mismatches, unbound variables, malformed values and unreasonable complexity. Do not introspect arbitrary validator internals or execute user/model functions. Validate effective types/inheritance and field projections. Caller provides already-authorized scope or trusted bounded authorization predicate, query max depth/rows/work/time, cancellation and revision checks; no model supplied database, permission or budget. Scope applies before returning IDs, paths, counts or metadata. Never expose intermediate forbidden edges/endpoints or hidden-match counts. No graph mutation. Compile valid plan using existing abstract Semantika reads; test real stores and explicit unsupported operations. Always return exact witness or explicit missing/truncated state, not unbounded neighbor expansion.
 
-An illustrative shape (names provisional; actual registered descriptor names come from supplied schema, not this example):
+### Implemented deterministic P0 contract
+
+`query(sp, plan, scope)` opens an asynchronous read-only `SemanticQueryView`. Public JSON version 1 uses one direct binding, or three distinct named bindings for one directed predicate and its two endpoints (at least one exact ID anchor). Endpoints may themselves be predicates. Type and field/payload names must be registered, inheritance enabled unless `exact:true`, tags use a bounded existing Boolean expression with registered aliases/subsumption. Comparisons are strict JSON scalar equality or ordered number/string. The validator checks declared names and operator/operand shapes; actual stored values must have compatible primitive type; opaque Joi/Zod validators are not introspected. Missing field is not a negative fact. No generalized multi-hop, aggregation, cross-binding OR or inferred relationship in P0.
+
 ```ts
-const plan = {
+const view = await query(sp, {
   version: 1,
   bind: [
-    { as: "a", type: "Person", id: subjectId },
-    { as: "b", type: "Person" }
+    {as: "person", kind: "entity", type: "Person", id: subjectId},
+    {as: "edge", kind: "predicate", type: relationName},
+    {as: "topic", kind: "entity", type: "Topic", tags: {has: "Learning"}}
   ],
-  match: [{ from: "a", predicate: relationName, to: "b" }],
-  select: ["b"],
-  limit: 30
-}
+  match: {from: "person", via: "edge", to: "topic"},
+  select: [{as: "topic", fields: ["title"]}]
+}, scope)
+const first = await view.page({limit: 20})
+const next = first.next ? await view.page({cursor: first.next, limit: 20}) : undefined
+view.dispose()
 ```
-No per-question verb table. Library is useful to programmatic callers even if no LLM is available.
+
+The host supplies a **current authorized scope**: revision callback, exact authorized-reference resolution, and bounded stable ordered candidate pages for registered kinds/type families/anchor. Requests carry optional exact endpoint-anchor hints for efficient future native filtered reads, not model-supplied queries. The domain can be an entire authorized small package projection, independent of lexical results. `finiteQueryScope(refs, revision, {complete, maxWork?})` is the first convenience adapter for an already-authorized finite view, capped at 10,000 references. Each ref includes exact ID, kind, type, permitted declared fields and optional version; authorize `_tags` explicitly for tag evaluation. Whole-large-graph ID enumeration is not a permanent prerequisite: trusted bounded native candidate sources can implement the same public scope contract. Missing filtered traversal/reference paging belongs upstream in existing abstract APIs, not a parallel index. P0 works within one package; foreign anchors fail validation. SemanticPackage's existing parents are only partially honored by its current APIs; this query slice does not claim inherited or union-package retrieval. Seed/private overlays and separately shared semantic packages need a later explicit authorized parent/union candidate scope: each package retains its own stable identity, descriptor context, exact revision and ACL, and traversal verifies cross-package references at every endpoint. Global package registry presence is not authority, and parent registration alone must not disclose another private/shared package. Preserve inheritance semantics and qualified projection rather than flattening or copying data.
+
+Executor performs internally generated exact-ID bounded `findSome` via abstract entity/predicate collection facades, projects selected declared fields, checks actual registered persisted endpoint rules/kinds/types for both directly selected and traversed predicates (including legacy persisted records), verifies authorized relation and both endpoints before matching, and never exposes mutable live artifacts/raw storage cursors. Predicate payload projection reads its payload inside trusted process and exposes only permitted selected fields. No new stored index or provider runtime; scope must reflect actual host authority, not proposed model permissions.
 
 ### Query view and pagination
 
-Both `query(plan, scope)` and the optional `searchNaturalLanguage(text, semanticPackage, asker, context)` convenience call should yield a storage-independent `SemanticQueryView` after validation (or typed clarification/unavailable/error). The model proposes only the plan; it does not receive/return a storage cursor. The view exposes async `page({cursor?, limit?})`, optionally an async iterator over pages/records, and an explicit refresh/dispose when relevant. The page includes canonical bindings/artifacts and exact supporting predicate/evidence references, opaque next cursor if more results, and coverage; count is optional, exact only if actually measured over the complete authorized matching result. Deterministic ordering with a stable identity tie-break; no materializing the whole result or exposing a raw driver cursor. Prefer a lightweight immutable view definition, not a mandatory server-side session, with host-bound scope/query/revision and authorization rechecks on every page. If consistent snapshot semantics are supported, retain them; otherwise detect relevant revision change and return stale/refresh-required rather than combining incompatible pages. The view must not leak hidden-hit counts or unauthorized cursor IDs. Existing abstract `IFindOptions.from/limit` and native text pagination can implement the first bounded slice; add keyset/snapshot primitives later only if needed. Test actual page1/page2 no duplicate/omission on stable graph, stale change and revoked scope, empty/limited coverage, cancellation, and underlying store parity. The UI is free to render a live or pageable view over this result without depending on a storage backend.
+`page({cursor?,limit?,signal?})` returns `{status,rows,next?}` with versioned binding identities, selected value DTOs and predicate witness with exact source/target identities. Stable binary candidate ID order. Advertise `more` only after finding another actual authorized match; one lookahead candidate identity and bounded continuation are internal to the view; it is re-authorized and re-read on the next page, with opaque random cursor and no hidden count. `complete` means exhausted authorized domain, not comprehensive knowledge of reality. `limited` signals source partial coverage/work bound. Missing or inaccessible anchor yields the same empty result. Missing record for an already admitted scoped ref is stale. Host revision change yields `stale`; revoked scope, cancellation, disposed/foreign cursor or backend failure yield `unavailable` without partial rows. Different canonical matches remain distinct. Host must advance revision whenever material data, scope, ontology or tag state changes; no wider snapshot guarantee beyond that contract and optional exact ref version check. Candidate visit work bound (default 500, max 10,000, at most three exact record reads per relation candidate, plus one lookahead re-read per page), page size max 100. No exact counts or aggregate in P0.
+
+**Qualification:** pre-implementation actor red (query export absent) and green real SQLite school/inventory actors: inherited type/predicate/tag alias, directed relation and predicate endpoint, hidden endpoint, field permission, no model, missing/authorized ref absent from storage, unknown/wrong direction/foreign ID/raw filter, same-name distinct IDs, stable two-page/replay/no DTO mutation, partial scope/budget, real update/stale and held cancellation and continuation reauthorization even if host revision signal lags. Strict build passed; related exact aa5 runtime suites: 22 pass, 2 optional Mongo skip, 239 assertions. No backend parity or unrestricted NL/model claim. `bun test tests/semantic-query.spec.ts`.
 
 ## 3. Optional semantic descriptor metadata
 
@@ -68,3 +79,5 @@ One injected async model/structured-output port, e.g. `interpret({text, schema, 
 - [NLKGQ preprint](https://arxiv.org/abs/2609.14652): controlled machine-readable semantics and sensitivity to benchmark snapshots/wording. [Neo4j Text2Cypher guide](https://neo4j.com/blog/genai/text2cypher-guide/): select relevant schema when large, validate deterministically. All results are research context, not measured Semantika/MS performance.
 
 The architecture is deliberately small: schema and structured query → deterministic validator/executor → exact witnesses, with optional one model translation. Complexity is primarily correctness of the data, proof paths, identity, time, scope and ambiguous language, not framework size.
+
+**Direct-predicate migration guard (additional candidate):** The actual SQLite actor against a335 reproduced a legacy reversed-endpoint predicate wrongly returned by a direct query. The rule check now runs in every predicate load; exact corrected 7081 native/build passed (4 pass, 2 optional Mongo skip, 81 assertions). Integrated with current master d37418 descriptor metadata and [package composition design](semantic-package-composition.md), strict build and eight actual native suites passed (27 pass, 2 optional Mongo skip, 274 assertions). The legacy reversed direct predicate is excluded; no backend parity claim.

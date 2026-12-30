@@ -332,6 +332,25 @@ Import `Predicate` alongside the classes above. Both endpoints may be predicates
 
 Traversal accepts an entity or predicate as its starting artifact and returns the existing entities/predicates result shape. Erasing an artifact cascades through relationships referencing that artifact, including relationships referencing its incident predicates. This operates within the owning package; it is not a cross-package transactional graph deletion.
 
+## Declarative semantic query (read-only)
+
+`query(sp, plan, scope)` uses registered descriptors, typed entity/predicate bindings, declared field/payload comparisons, existing tag Boolean queries and one direct or anchored directed relation. It returns an opaque pageable view of exact IDs/versions, projected values and predicate witnesses; no AI or raw generated database queries required.
+
+```ts
+import {query, finiteQueryScope} from '@dharmax/semantika'
+// refs is your host's already-authorized semantic projection (kind/id/type, allowed fields).
+const scope = finiteQueryScope(refs, currentRevision, {complete: true})
+const view = await query(sp, {
+  version: 1,
+  bind: [{as: 'article', kind: 'entity', type: 'Article', tags: {has: 'Research'}}],
+  select: [{as: 'article', fields: ['title']}]
+}, scope)
+const page = await view.page({limit: 20})
+view.dispose()
+```
+
+Host owns authorization and current revision (advance on relevant material/permission/ontology change; undefined when unavailable). Finite scope is a bounded first adapter, not mandatory whole-graph enumeration; a trusted bounded native-filtered source can implement `SemanticQueryScope`. No hidden counts, foreign package references, writes, arbitrary multihop or aggregate. Statuses distinguish complete authorized-domain coverage, limited, more, stale and unavailable. See [semantic query contract](docs/semantic-query.md) and `tests/semantic-query.spec.ts`.
+
 ## Development
 
 ```sh
